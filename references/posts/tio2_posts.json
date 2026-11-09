@@ -1,0 +1,10 @@
+{ "name": "tio2_posts",
+  "what": "glass / TiO2-like posts n 2.4, r 100, 600 nm, square lattice 400 / air (a metalens cell)",
+  "source": "MetasurfaceRCWA engine/tests/posts.cpp",
+  "wavelength": 633, "period": [400, 400],
+  "eps_incident": [2.1315999999999997, 0], "eps_exit": [1, 0],
+  "layers": [
+    { "thickness": 600, "eps": [1, 0], "shapes": [{ "kind": "circle", "cx": 200, "cy": 200, "r": 100, "eps": [5.7599999999999998, 0] }] }
+  ],
+  "angles": [[0, 0], [30, 0], [30, 40]],
+  "num_basis": [41, 101] }

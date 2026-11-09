@@ -1,0 +1,10 @@
+{ "name": "metal_disks",
+  "what": "air / gold-like disks (0.18 + 3.0i), r 100, 50 nm, square lattice 400 / glass",
+  "source": "MetasurfaceRCWA engine/tests/posts.cpp",
+  "wavelength": 633, "period": [400, 400],
+  "eps_incident": [1, 0], "eps_exit": [2.25, 0],
+  "layers": [
+    { "thickness": 50, "eps": [1, 0], "shapes": [{ "kind": "circle", "cx": 200, "cy": 200, "r": 100, "eps": [-8.9675999999999991, 1.0800000000000001] }] }
+  ],
+  "angles": [[0, 0], [30, 0], [30, 40]],
+  "num_basis": [41, 101] }

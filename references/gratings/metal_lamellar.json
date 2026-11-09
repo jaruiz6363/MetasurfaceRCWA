@@ -1,0 +1,10 @@
+{ "name": "metal_lamellar",
+  "what": "air / gold-like ridges (0.18 + 3.0i), 40% filled, 100 nm / glass",
+  "source": "MetasurfaceRCWA engine/tests/grating.cpp",
+  "wavelength": 633, "period": 500,
+  "eps_incident": [1, 0], "eps_exit": [2.25, 0],
+  "layers": [
+    { "thickness": 100, "eps": [1, 0], "segments": [{ "x0": 0.29999999999999999, "x1": 0.69999999999999996, "eps": [-8.9675999999999991, 1.0800000000000001] }] }
+  ],
+  "angles": [[0, 0], [20, 0], [50, 0], [20, 30], [50, 60]],
+  "max_orders": [5, 15] }

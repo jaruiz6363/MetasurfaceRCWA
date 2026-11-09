@@ -1,0 +1,14 @@
+{ "format": "berreman-stack", "version": 1, "title": "absorbing",
+  "source": "MetasurfaceRCWA engine/tests/uniform.cpp",
+  "units": { "length": "nm", "spectral": "nm" },
+  "materials": {
+    "inc": { "n": 1 },
+    "exit": { "n": [1.5, 0] },
+    "f0": { "n": [2.3999999999999999, 0.01] },
+    "f1": { "n": [1.46, 0] },
+    "f2": { "n": [0.056000000000000001, 4.2800000000000002] }
+  },
+  "incident": { "material": "inc" },
+  "layers": [ { "material": "f0", "thickness": 120 }, { "material": "f1", "thickness": 200 }, { "material": "f2", "thickness": 30 } ],
+  "exit": { "material": "exit" },
+  "sweep": { "spectral": 633, "angle_deg": { "from": 0, "to": 85, "step": 5 } } }

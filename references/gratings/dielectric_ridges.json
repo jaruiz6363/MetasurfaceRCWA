@@ -1,0 +1,10 @@
+{ "name": "dielectric_ridges",
+  "what": "air / ridges n 3.5, half filled, 300 nm / glass",
+  "source": "MetasurfaceRCWA engine/tests/grating.cpp",
+  "wavelength": 633, "period": 800,
+  "eps_incident": [1, 0], "eps_exit": [2.25, 0],
+  "layers": [
+    { "thickness": 300, "eps": [1, 0], "segments": [{ "x0": 0, "x1": 0.5, "eps": [12.25, 0] }] }
+  ],
+  "angles": [[0, 0], [20, 0], [50, 0], [20, 30], [50, 60]],
+  "max_orders": [5, 15] }

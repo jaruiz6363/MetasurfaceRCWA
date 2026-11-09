@@ -1,0 +1,10 @@
+{ "name": "silicon_posts",
+  "what": "air / posts n 3.5, r 120, 400 nm, square lattice 500 / glass",
+  "source": "MetasurfaceRCWA engine/tests/posts.cpp",
+  "wavelength": 633, "period": [500, 500],
+  "eps_incident": [1, 0], "eps_exit": [2.25, 0],
+  "layers": [
+    { "thickness": 400, "eps": [1, 0], "shapes": [{ "kind": "circle", "cx": 250, "cy": 250, "r": 120, "eps": [12.25, 0] }] }
+  ],
+  "angles": [[0, 0], [30, 0], [30, 40]],
+  "num_basis": [41, 101] }

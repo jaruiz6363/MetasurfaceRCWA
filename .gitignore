@@ -1,0 +1,8 @@
+# Papers are cited, not committed.
+*.pdf
+build/
+out/
+.vs/
+*.user
+__pycache__/
+*.h5

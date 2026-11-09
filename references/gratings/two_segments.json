@@ -1,0 +1,11 @@
+{ "name": "two_segments",
+  "what": "glass / two unequal, one absorbing, segments per period / film / air",
+  "source": "MetasurfaceRCWA engine/tests/grating.cpp",
+  "wavelength": 700, "period": 1000,
+  "eps_incident": [2.1025, 0], "eps_exit": [1, 0],
+  "layers": [
+    { "thickness": 250, "eps": [2.1025, 0], "segments": [{ "x0": 0.10000000000000001, "x1": 0.29999999999999999, "eps": [3.9975000000000001, 0.20000000000000001] }, { "x0": 0.5, "x1": 0.80000000000000004, "eps": [9, 0] }] },
+    { "thickness": 400, "eps": [2.5600000000000005, 0], "segments": [] }
+  ],
+  "angles": [[0, 0], [20, 0], [50, 0], [20, 30], [50, 60]],
+  "max_orders": [5, 15] }
