@@ -1,0 +1,10 @@
+{ "name": "tio2_fins",
+  "what": "glass / TiO2 fins n 2.4, 260 by 80, turned 30 degrees, 600 nm, square lattice 400 / air",
+  "source": "MetasurfaceRCWA engine/tests/posts.cpp",
+  "wavelength": 633, "period": [400, 400],
+  "eps_incident": [2.1315999999999997, 0], "eps_exit": [1, 0],
+  "layers": [
+    { "thickness": 600, "eps": [1, 0], "shapes": [{ "kind": "rectangle", "cx": 200, "cy": 200, "wx": 260, "wy": 80, "angle": 30, "eps": [5.7599999999999998, 0] }] }
+  ],
+  "angles": [[0, 0], [30, 0], [30, 40]],
+  "num_basis": [41, 101] }

@@ -1,40 +1,31 @@
 # MetasurfaceRCWA
 
-Private exploration: a multilayer RCWA engine for metasurfaces of isotropic materials, checked against FDTD.
-If it pans out, the code moves to a new repository that may be made public.
+An RCWA solver for periodic optical structures, written in C++, and a metasurface surface for ray
+tracing built on it.
 
-## Goals
+- **The solver** finds how light scatters from any stack of layers that repeats in one or two
+  directions: thin films, gratings, posts, holes, fins, rings, multilayer devices and stacked
+  metasurfaces, with cells built from rectangles, circles, ellipses and polygons. It
+  returns every diffraction order's power and complex amplitudes, s and p, at any angle and
+  polarization. It also works with absorbing and metallic materials. It builds as a C++ static
+  library and as a shared library with a C interface (DLL, dylib or so), so it can be called from
+  C, Python and other languages. [docs/RCWA.md](docs/RCWA.md) describes it.
+- **The metasurface surface** puts a metalens into a sequential ray trace. A target phase is
+  realized by posts from an RCWA library, and each ray gets the design order's Jones matrix at its
+  own wavelength, angle of incidence and azimuth. That covers efficiency, polarization change and
+  the effect of narrow zones. The example host is [Optiland](https://github.com/HarrisonKramer/optiland),
+  the open-source Python ray tracer. [docs/METASURFACE.md](docs/METASURFACE.md) describes the model
+  and its results.
 
-1. A C++ RCWA (Fourier modal method) engine, written so it can later be ported to the GPU.
-   - Scattering matrices from the start, so any number of layers.
-   - 1D gratings first, then 2D (crossed) periodic structures: metasurface unit cells.
-   - Li's Fourier factorization rules; normal-vector method later for round posts.
-   - Isotropic materials only, dispersive (n, k by wavelength).
-2. Checks, in order:
-   - Uniform layers: must reproduce thin-film results exactly (BerremanCalculator, ThinFilmDesigner).
-   - Binary gratings: Moharam et al. 1995's published numbers.
-   - Our RCWA against S4 (open-source RCWA): separates formulation bugs from method differences.
-   - Our RCWA against MEEP (open-source FDTD): an independent method.
-   - Published cases: single layer of posts (Arbabi 2015), multilayer (Schlipf 2021, Zhou 2018).
-3. Later: phase and transmission tables from RCWA feed a metasurface surface in AberrationCalculator
-   and WavefrontErrorCalculator, so a metalens can be modeled in a lens.
+The solver is checked against closed forms, S4 (RCWA), MEEP (FDTD) and published results; see
+[docs/CHECKS.md](docs/CHECKS.md).
 
-## Layout
+## Building
 
-| Folder | What |
-|---|---|
-| `engine/` | The C++ RCWA engine (CMake, Eigen); `tools/library` and `tools/supercell` build metasurface libraries, `include/metasurface` looks them up per ray, `tools/msquery` answers lookups for checking ports. |
-| `examples/libraries/` | Example post and supercell libraries (TiO₂ posts, 300 nm lattice, 633 nm). |
-| `examples/optiland/` | A metasurface surface in Optiland (Python), with an example metalens and its checks. |
-| `fdtd/` | MEEP scripts (run in WSL Ubuntu) for the reference results. |
-| `references/` | Published numbers digitized for the checks, and S4 scripts. |
-| `tools/wsl/` | Setup of the reference solvers in WSL, and their smoke test. |
-| `docs/` | Notes: formulation, checks, reading list, the metasurface model (`METASURFACE.md`). |
+There is no installer; build from source with CMake 3.20 or later and a C++17 compiler (Visual
+Studio 2022, Apple Clang, GCC or Clang). CMake downloads Eigen 3.4, the only dependency.
 
-## Building and checking
-
-Needs CMake 3.20 or later and a C++17 compiler (Visual Studio 2022 on Windows). Eigen 3.4 is
-downloaded by CMake.
+Windows:
 
 ```
 cmake -S engine -B engine/build
@@ -42,18 +33,59 @@ cmake --build engine/build --config Release
 ctest --test-dir engine/build -C Release
 ```
 
-## Reference solvers (WSL)
+macOS and Linux:
 
-MEEP (FDTD) and S4 (RCWA) run in WSL Ubuntu 22.04, in the conda environment `emsim`. One script
-installs Miniforge, MEEP 1.35 from conda-forge, and builds S4 (phoebe-p's Python 3 fork, pinned)
-from source; a second checks that both reproduce a known thin-film result:
+```
+cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release
+cmake --build engine/build -j 4
+ctest --test-dir engine/build
+```
+
+This builds the shared library (`rcwa_c.dll`, `librcwa_c.dylib` or `librcwa_c.so`), the static
+library, the metasurface tools and the tests. [docs/BUILDING.md](docs/BUILDING.md) explains where
+the outputs go, how to collect them with `cmake --install`, and how to use them from C++, C and
+Python.
+
+## Layout
+
+| Folder | What |
+|---|---|
+| `engine/include/rcwa/` | The solver's interfaces: `rcwa.hpp` (C++) and `rcwa_c.h` (C, for the shared library). |
+| `engine/src/` | The solver. |
+| `engine/include/metasurface/` | `metasurface.hpp`: the metasurface library lookup a ray tracer needs, header-only. |
+| `engine/tools/` | `library` and `supercell` build metasurface libraries; `stacked` compares stacked post layers with single layers; `msquery` answers lookups, for checking ports. |
+| `engine/tests/` | The checks run by `ctest`. |
+| `examples/python/` | The shared library from Python through `ctypes`: a coating, a grating and a post library. |
+| `examples/libraries/` | Example post and supercell libraries (TiO₂ posts, 300 nm lattice, 633 nm). |
+| `examples/optiland/` | The metasurface surface in Optiland, with an example metalens and its checks. |
+| `fdtd/` | MEEP scripts for the reference results. |
+| `references/` | Published numbers digitized for the checks, and S4 scripts. |
+| `tools/wsl/` | Setup of the reference solvers (MEEP, S4) in WSL, and their smoke test. |
+| `docs/` | [RCWA.md](docs/RCWA.md), [BUILDING.md](docs/BUILDING.md), [METASURFACE.md](docs/METASURFACE.md), [CHECKS.md](docs/CHECKS.md), [PRIOR_ART.md](docs/PRIOR_ART.md), [READING.md](docs/READING.md). |
+
+## Reference solvers
+
+The checks compare against MEEP (FDTD) and S4 (RCWA), which run on Linux; on Windows, in WSL
+Ubuntu 22.04, in the conda environment `emsim`. One script installs Miniforge, MEEP 1.35 from
+conda-forge, and builds S4 (phoebe-p's Python 3 fork, pinned) from source. A second script checks
+that both reproduce a known thin-film result:
 
 ```
 wsl -d Ubuntu-22.04 -- bash /mnt/c/GIT/MetasurfaceRCWA/tools/wsl/setup.sh
 wsl -d Ubuntu-22.04 --cd /mnt/c/GIT/MetasurfaceRCWA -- bash -c "source ~/miniforge3/bin/activate emsim && python tools/wsl/smoke.py"
 ```
 
-From Git Bash, put `MSYS_NO_PATHCONV=1` in front, or it rewrites the `/mnt/c/...` paths.
+From Git Bash, put `MSYS_NO_PATHCONV=1` in front, or it rewrites the `/mnt/c/...` paths. The
+reference results are committed, so they are needed only to rerun those comparisons.
 
-[docs/CHECKS.md](docs/CHECKS.md) lists the checks and their results. See
-[docs/READING.md](docs/READING.md) for the literature.
+## Status
+
+The solver covers isotropic materials and shapes made of rectangles and ellipses at any angle,
+circles, polygons, and shapes nested inside others (rings, hollow and core–shell posts). The
+metasurface tools cover round posts. Next: metasurface libraries for any meta-atom, described by
+named parameters and with their symmetry stated, so that fins, holes and multilayer elements can
+be used as posts are now.
+
+## License
+
+MIT; see [LICENSE](LICENSE). Authors: Javier Ruiz and Claude Code ([AUTHORS](AUTHORS)).

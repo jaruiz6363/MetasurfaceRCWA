@@ -6,6 +6,7 @@
 // Internally the engine works in exp(+j w t) (Rumpf's formulation) and conjugates on entry.
 #pragma once
 
+#include <array>
 #include <complex>
 #include <utility>
 #include <vector>
@@ -24,17 +25,36 @@ struct Segment {
 };
 
 // A shape in a 2D-patterned layer, in length units, centered at (cx, cy) in the unit cell (which
-// runs from 0 to the period in x and y). It may cross the cell's edge; shapes must not overlap.
+// runs from 0 to the period in x and y). It may cross the cell's edge, but must fit in one cell.
+//
+// Shapes must not overlap, with one exception: a shape may lie wholly inside an earlier shape of
+// the same layer, and then replaces that shape's material within it. A ring is a circle with a
+// smaller circle of the layer's material inside it; a hollow or core-shell post, a square ring or a
+// split ring are made the same way. A shape that lies partly inside another, or wholly covers an
+// earlier one, is refused.
 struct Shape {
-    enum class Kind { rectangle, circle } kind;
+    enum class Kind { rectangle, circle, ellipse, polygon } kind;
     double cx, cy;
-    double sx, sy;  // rectangle: full widths in x and y; circle: sx is the radius
+    double sx, sy;  // rectangle: full widths along its axes; circle: sx is the radius; ellipse: semi-axes
     cd eps;
+    double angle_deg = 0;  // rectangle, ellipse: its first axis (sx) from the x axis, counterclockwise
+    std::vector<std::array<double, 2>> vertices;  // polygon: the corners, in length units, in order
 
-    static Shape rectangle(double cx, double cy, double wx, double wy, cd eps) {
-        return {Kind::rectangle, cx, cy, wx, wy, eps};
+    static Shape rectangle(double cx, double cy, double wx, double wy, cd eps, double angle_deg = 0) {
+        return {Kind::rectangle, cx, cy, wx, wy, eps, angle_deg, {}};
     }
-    static Shape circle(double cx, double cy, double r, cd eps) { return {Kind::circle, cx, cy, r, 0.0, eps}; }
+    static Shape circle(double cx, double cy, double r, cd eps) { return {Kind::circle, cx, cy, r, 0.0, eps, 0.0, {}}; }
+    static Shape ellipse(double cx, double cy, double rx, double ry, cd eps, double angle_deg = 0) {
+        return {Kind::ellipse, cx, cy, rx, ry, eps, angle_deg, {}};
+    }
+    // A simple polygon (its edges do not cross), the corners in either order; (cx, cy) is set to
+    // their mean.
+    static Shape polygon(std::vector<std::array<double, 2>> vertices, cd eps) {
+        double x = 0, y = 0;
+        for (const auto& v : vertices) x += v[0], y += v[1];
+        const double n = vertices.empty() ? 1.0 : double(vertices.size());
+        return {Kind::polygon, x / n, y / n, 0.0, 0.0, eps, 0.0, std::move(vertices)};
+    }
 };
 
 struct Layer {

@@ -4,7 +4,7 @@
   "wavelength": 633, "period": [600, 500],
   "eps_incident": [1, 0], "eps_exit": [2.25, 0],
   "layers": [
-    { "thickness": 120, "eps": [2.1025, 0], "shapes": [{ "kind": "rectangle", "cx": 450, "cy": 100, "wx": 200, "wy": 150, "eps": [3.9900000000000002, 0.40000000000000002] }] },
+    { "thickness": 120, "eps": [2.1025, 0], "shapes": [{ "kind": "rectangle", "cx": 450, "cy": 100, "wx": 200, "wy": 150, "angle": 0, "eps": [3.9900000000000002, 0.40000000000000002] }] },
     { "thickness": 400, "eps": [1, 0], "shapes": [{ "kind": "circle", "cx": 300, "cy": 250, "r": 140, "eps": [12.25, 0] }, { "kind": "circle", "cx": 20, "cy": 30, "r": 60, "eps": [5.7599999999999998, 0] }] }
   ],
   "angles": [[0, 0], [30, 0], [30, 40]],

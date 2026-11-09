@@ -1,0 +1,10 @@
+{ "name": "ellipses_rings",
+  "what": "air / an ellipse turned -20 degrees and a ring, 400 nm, lattice 500 by 400 / glass",
+  "source": "MetasurfaceRCWA engine/tests/posts.cpp",
+  "wavelength": 633, "period": [500, 400],
+  "eps_incident": [1, 0], "eps_exit": [2.25, 0],
+  "layers": [
+    { "thickness": 400, "eps": [1, 0], "shapes": [{ "kind": "ellipse", "cx": 130, "cy": 200, "rx": 100, "ry": 45, "angle": -20, "eps": [12.25, 0] }, { "kind": "circle", "cx": 370, "cy": 200, "r": 110, "eps": [5.7599999999999998, 0] }, { "kind": "circle", "cx": 380, "cy": 190, "r": 50, "eps": [1, 0] }] }
+  ],
+  "angles": [[0, 0], [30, 0], [30, 40]],
+  "num_basis": [41, 101] }

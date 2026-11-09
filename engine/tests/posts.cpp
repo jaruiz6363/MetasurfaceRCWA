@@ -1,6 +1,7 @@
-// 2D patterns against S4: posts and blocks, Laurent's rule in both (S4's default), the same orders
-// kept. Two correct RCWA codes with the same truncation and the same factorization agree to
-// rounding; a difference is a bug, not the method.
+// 2D patterns against S4: posts, blocks, rectangles at an angle, ellipses, polygons and nested
+// shapes, Laurent's rule in both (S4's default), the same orders kept. Two correct RCWA codes with
+// the same truncation and the same factorization agree to rounding; a difference is a bug, not the
+// method.
 //
 //   posts write <dir>   writes each case as <dir>/<case>.json, for references/posts/run_s4.py
 //   posts check <dir>   compares with <dir>/<case>.csv, which run_s4.py writes from S4
@@ -81,6 +82,37 @@ std::vector<Case> cases() {
         c.push_back({"metal_disks", "air / gold-like disks (0.18 + 3.0i), r 100, 50 nm, square lattice 400 / glass", 633,
                      s});
     }
+    {
+        // A geometric-phase metasurface cell: a TiO2 fin turned by 30 degrees.
+        rcwa::Stack s{400, eps_from_nk(1.46), 1.0, {}};
+        s.period_y = 400;
+        rcwa::Layer L{600, 1.0, {}, {}};
+        L.shapes.push_back(Shape::rectangle(200, 200, 260, 80, eps_from_nk(2.4), 30));
+        s.layers.push_back(L);
+        c.push_back({"tio2_fins", "glass / TiO2 fins n 2.4, 260 by 80, turned 30 degrees, 600 nm, square lattice 400 / air", 633, s});
+    }
+    {
+        rcwa::Stack s{500, 1.0, eps_from_nk(1.5), {}};
+        s.period_y = 400;
+        rcwa::Layer L{400, 1.0, {}, {}};
+        L.shapes.push_back(Shape::ellipse(130, 200, 100, 45, eps_from_nk(3.5), -20));
+        L.shapes.push_back(Shape::circle(370, 200, 110, eps_from_nk(2.4)));
+        L.shapes.push_back(Shape::circle(380, 190, 50, 1.0));
+        s.layers.push_back(L);
+        c.push_back({"ellipses_rings", "air / an ellipse turned -20 degrees and a ring, 400 nm, lattice 500 by 400 / glass", 633, s});
+    }
+    {
+        rcwa::Stack s{500, eps_from_nk(1.46), 1.0, {}};
+        s.period_y = 450;
+        rcwa::Layer tri{300, 1.0, {}, {}};
+        tri.shapes.push_back(Shape::polygon({{80, 60}, {420, 120}, {200, 380}}, eps_from_nk(3.5)));
+        rcwa::Layer core{350, eps_from_nk(1.45), {}, {}};
+        core.shapes.push_back(Shape::circle(250, 225, 160, eps_from_nk(2.4)));
+        core.shapes.push_back(Shape::rectangle(250, 225, 120, 120, eps_from_nk(2.0, 0.1), 20));
+        core.shapes.push_back(Shape::polygon({{240, 215}, {270, 225}, {250, 250}, {225, 240}}, 1.0));
+        s.layers = {tri, core};
+        c.push_back({"polygons_nested", "glass / a triangle; a circle holding a turned absorbing square holding a hole, lattice 500 by 450 / air", 633, s});
+    }
     return c;
 }
 
@@ -106,13 +138,22 @@ void write_json(const Case& c, const std::string& path) {
           << ", \"shapes\": [";
         for (size_t k = 0; k < l.shapes.size(); ++k) {
             const Shape& sh = l.shapes[k];
-            f << (k ? ", " : "") << "{ \"kind\": \""
-              << (sh.kind == Shape::Kind::circle ? "circle" : "rectangle") << "\", \"cx\": " << sh.cx
+            const char* kinds[] = {"rectangle", "circle", "ellipse", "polygon"};
+            f << (k ? ", " : "") << "{ \"kind\": \"" << kinds[int(sh.kind)] << "\", \"cx\": " << sh.cx
               << ", \"cy\": " << sh.cy;
-            if (sh.kind == Shape::Kind::circle)
+            if (sh.kind == Shape::Kind::circle) {
                 f << ", \"r\": " << sh.sx;
-            else
-                f << ", \"wx\": " << sh.sx << ", \"wy\": " << sh.sy;
+            } else if (sh.kind == Shape::Kind::polygon) {
+                f << ", \"vertices\": [";
+                for (size_t v = 0; v < sh.vertices.size(); ++v)
+                    f << (v ? ", " : "") << "[" << sh.vertices[v][0] << ", " << sh.vertices[v][1] << "]";
+                f << "]";
+            } else {
+                // rectangle: full widths; ellipse: semi-axes
+                f << ", \"" << (sh.kind == Shape::Kind::rectangle ? "wx" : "rx") << "\": " << sh.sx << ", \""
+                  << (sh.kind == Shape::Kind::rectangle ? "wy" : "ry") << "\": " << sh.sy
+                  << ", \"angle\": " << sh.angle_deg;
+            }
             f << ", \"eps\": " << json_eps(sh.eps) << " }";
         }
         f << "] }";

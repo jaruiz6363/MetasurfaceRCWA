@@ -1,0 +1,11 @@
+{ "name": "polygons_nested",
+  "what": "glass / a triangle; a circle holding a turned absorbing square holding a hole, lattice 500 by 450 / air",
+  "source": "MetasurfaceRCWA engine/tests/posts.cpp",
+  "wavelength": 633, "period": [500, 450],
+  "eps_incident": [2.1315999999999997, 0], "eps_exit": [1, 0],
+  "layers": [
+    { "thickness": 300, "eps": [1, 0], "shapes": [{ "kind": "polygon", "cx": 233.33333333333334, "cy": 186.66666666666666, "vertices": [[80, 60], [420, 120], [200, 380]], "eps": [12.25, 0] }] },
+    { "thickness": 350, "eps": [2.1025, 0], "shapes": [{ "kind": "circle", "cx": 250, "cy": 225, "r": 160, "eps": [5.7599999999999998, 0] }, { "kind": "rectangle", "cx": 250, "cy": 225, "wx": 120, "wy": 120, "angle": 20, "eps": [3.9900000000000002, 0.40000000000000002] }, { "kind": "polygon", "cx": 246.25, "cy": 232.5, "vertices": [[240, 215], [270, 225], [250, 250], [225, 240]], "eps": [1, 0] }] }
+  ],
+  "angles": [[0, 0], [30, 0], [30, 40]],
+  "num_basis": [41, 101] }

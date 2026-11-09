@@ -7,11 +7,13 @@ transmitted efficiency (zero for evanescent orders). The engine is then given ex
 
     wsl -d Ubuntu-22.04 -- bash -c \
         "source ~/miniforge3/bin/activate emsim && cd /tmp && python /mnt/c/GIT/MetasurfaceRCWA/references/posts/run_s4.py"
-(from /tmp, so that `import S4` does not find a source folder.)
+(from /tmp, so that `import S4` does not find a source folder.) Case names after the script run only
+those cases.
 """
 import glob
 import json
 import os
+import sys
 
 import S4
 
@@ -32,11 +34,21 @@ def simulate(case, theta, phi, pol, num_basis):
         for k, sh in enumerate(layer["shapes"]):
             name = f"shape{i}_{k}"
             S.SetMaterial(Name=name, Epsilon=eps(sh["eps"]))
+            center = (sh["cx"], sh["cy"])
             if sh["kind"] == "circle":
-                S.SetRegionCircle(Layer=f"L{i}", Material=name, Center=(sh["cx"], sh["cy"]), Radius=sh["r"])
-            else:
-                S.SetRegionRectangle(Layer=f"L{i}", Material=name, Center=(sh["cx"], sh["cy"]), Angle=0,
+                S.SetRegionCircle(Layer=f"L{i}", Material=name, Center=center, Radius=sh["r"])
+            elif sh["kind"] == "rectangle":
+                S.SetRegionRectangle(Layer=f"L{i}", Material=name, Center=center, Angle=sh.get("angle", 0),
                                      Halfwidths=(sh["wx"] / 2, sh["wy"] / 2))
+            elif sh["kind"] == "ellipse":
+                S.SetRegionEllipse(Layer=f"L{i}", Material=name, Center=center, Angle=sh["angle"],
+                                   Halfwidths=(sh["rx"], sh["ry"]))
+            else:
+                # S4 takes the corners relative to the center, counterclockwise.
+                v = [(x - center[0], y - center[1]) for x, y in sh["vertices"]]
+                area2 = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(v, v[1:] + v[:1]))
+                S.SetRegionPolygon(Layer=f"L{i}", Material=name, Center=center, Angle=0,
+                                   Vertices=tuple(v if area2 > 0 else v[::-1]))
     S.AddLayer(Name="out", Thickness=0, Material="exit")
     S.SetExcitationPlanewave(IncidenceAngles=(theta, phi), sAmplitude=1.0 if pol == "TE" else 0.0,
                              pAmplitude=1.0 if pol == "TM" else 0.0, Order=0)
@@ -49,7 +61,10 @@ def simulate(case, theta, phi, pol, num_basis):
 
 
 def main():
+    only = set(sys.argv[1:])  # case names; none: every case
     for path in sorted(glob.glob(os.path.join(HERE, "*.json"))):
+        if only and os.path.basename(path)[:-5] not in only:
+            continue
         with open(path) as f:
             case = json.load(f)
         rows = []

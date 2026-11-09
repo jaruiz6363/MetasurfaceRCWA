@@ -6,6 +6,16 @@ incidence. The model and its data live here, independent of any ray tracer: the 
 libraries (`engine/tools/library`, `engine/tools/supercell`) and the lookup a surface needs
 (`engine/include/metasurface/metasurface.hpp`). The example host is Optiland (`examples/optiland`).
 
+The libraries come from the RCWA solver ([RCWA.md](RCWA.md)), which takes any stack of patterned
+layers. The library tools and the lookup are written for one kind of meta-atom so far: a round
+post, described by its radius, which keeps polarization at normal incidence and has the lattice's
+full symmetry. [PRIOR_ART.md](PRIOR_ART.md) compares the model with published work.
+
+Why it matters: a phase-only ray trace (a diffractive surface) assumes that all the light goes
+where the phase sends it. A metasurface sends only part of it there, and that part depends on the
+wavelength, the angle of incidence, the polarization and how wide the zones are. This model puts
+that part into each ray.
+
 ## Per ray
 
 1. Find the intercept on the substrate and the normal.
@@ -88,6 +98,72 @@ send 0.77 of the unpolarized power into the design order, where the zone average
 gives 0.66: the posts' coupling within a zone, which only the whole zone shows. Of the rest, 0.14
 is reflected and 0.08 goes into other orders; nothing is absorbed.
 
+## What the example supercells show
+
+The example library: TiO₂ posts 700 nm tall in a 300 nm square lattice, light arriving from a
+fused-silica substrate, designed for 633 nm. Each entry is one zone solved whole: 840 solves.
+
+**How to read the numbers.** Efficiency is the share of the incident light that goes into the
+design order, the light that forms the image. All are for unpolarized light. N is how many posts
+fit into one 2π zone. Zones narrow where the lens bends light hardest, toward the edge of a fast
+lens: in this lattice at 633 nm a zone of N posts bends light by sin θ = λ / (N × 300 nm), so
+N = 8, 6, 4 and 3 are local NAs of 0.26, 0.35, 0.53 and 0.70. θ is the angle of incidence inside
+the substrate; θ = 10°, 20° and 25° in the glass are 15°, 30° and 38° in air. The azimuth says
+which way the light leans relative to the zones: at 0° it already travels the way the zones bend
+it, toward the lens axis, and at 180° it travels away from it.
+
+**Narrow zones: the usual shortcut is too pessimistic.** Efficiency at normal incidence. The
+shortcut is the single-post zone average times sinc²(π/N), the usual correction for a phase
+sampled in N steps.
+
+| λ (nm) | N = 3 (NA 0.70) | 4 (0.53) | 5 (0.42) | 6 (0.35) | 8 (0.26) | shortcut, N = 3 | shortcut, N = 8 |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 532 | 0.16 | 0.20 | 0.24 | 0.21 | 0.19 | 0.14 | 0.19 |
+| 633 | 0.77 | 0.81 | 0.83 | 0.85 | 0.84 | 0.66 | 0.91 |
+| 700 | 0.66 | 0.73 | 0.76 | 0.76 | 0.77 | 0.56 | 0.78 |
+
+At local NA 0.7 the zone sends 0.77 of the light to the focus, not the 0.66 the shortcut predicts,
+because neighboring posts in a narrow zone couple and only a whole-zone solve sees that. Where
+zones are wide, which is most of the area of a slow lens, the shortcut is optimistic instead (0.91
+against 0.84 at 633 nm). Both change how bright the image is and how the pupil is weighted from
+center to edge, which shapes the point spread function. At 532 nm only about a fifth of the light
+reaches the focus whatever the zone width: these posts make a single-wavelength lens.
+
+**Where the rest goes**, at 633 nm and normal incidence, every order of the zone:
+
+| Zone width | design order | reflected | other orders | design order, share of transmitted |
+|---|---:|---:|---:|---:|
+| N = 3 (NA 0.70) | 0.78 | 0.14 | 0.08 | 0.90 |
+| N = 4 (NA 0.53) | 0.82 | 0.11 | 0.07 | 0.92 |
+| N = 6 (NA 0.35) | 0.85 | 0.11 | 0.04 | 0.95 |
+| N = 8 (NA 0.26) | 0.85 | 0.11 | 0.05 | 0.95 |
+
+Most of the loss is reflection: about 11% even for wide zones, three times the 3.5% of bare
+glass, since the posts form a high-index layer with no antireflection design. Only 4–8% goes into
+other transmitted orders, which reach the image out of focus as haze. 0.77 at NA 0.7 is a good
+figure for a metalens (Arbabi et al. measured 77% at NA 0.78), and the largest single gain would
+come from cutting the reflection.
+
+**Off-axis light: the two edges of the lens differ.** Efficiency at 633 nm by angle of incidence
+and azimuth, for zones at local NA 0.53 (N = 4) and 0.35 (N = 6):
+
+| θ in glass (in air) | N = 4, 0° | N = 4, 90° | N = 4, 180° | N = 6, 0° | N = 6, 90° | N = 6, 180° |
+|---|---:|---:|---:|---:|---:|---:|
+| 0° (0°) | 0.81 | 0.81 | 0.81 | 0.85 | 0.85 | 0.85 |
+| 10° (15°) | 0.63 | 0.79 | 0.84 | 0.78 | 0.81 | 0.82 |
+| 15° (22°) | 0.44 | 0.72 | 0.84 | 0.66 | 0.79 | 0.87 |
+| 20° (30°) | 0.00 | 0.75 | 0.84 | 0.52 | 0.80 | 0.83 |
+| 25° (38°) | 0.00 | 0.63 | 0.79 | 0.23 | 0.69 | 0.80 |
+
+For an off-axis field point the lens is lopsided. At a 30° field, where the zones are at local NA
+0.35, the edge where light leans toward the axis passes 0.52 and the opposite edge 0.83. Where
+they are at NA 0.53, the first edge passes nothing: the design order would have to leave beyond
+grazing, so it does not exist, and that part of the pupil goes dark. The image of an off-axis
+point is dimmer than geometry predicts and its point spread function is asymmetric; a phase-only
+trace shows neither. The example lens in Optiland ([examples/optiland](../examples/optiland/README.md))
+is slow, NA 0.24, so its zones are never narrower than 8.8 posts and these effects stay small
+there.
+
 ## The library
 
 Written by `engine/tools/library` in its angle mode. A header of `# key=value` lines records the
@@ -99,3 +175,20 @@ to 0–45° (square) or 0–30° (hexagonal); a mirror changes the sign of t_sp 
 The lookup interpolates linearly in radius, θ and azimuth and between the library's wavelengths.
 It needs the design wavelength in the library, with θ = 0. A ray steeper than the library's largest
 θ gets no value: a surface should vignette it rather than invent one.
+
+## Limits and next steps
+
+- **Other meta-atoms.** The library tools and the lookup take one round post per cell, set by its
+  radius. Fins, ellipses, holes, crosses and multilayer meta-atoms need a library described by
+  named parameters, with its symmetry stated in the file, and a full Jones matrix that does not
+  assume the element keeps polarization. The solver already takes those shapes, turned at any
+  angle and nested ([RCWA.md](RCWA.md)).
+- **Light outside the design order** is dropped rather than traced, and coupling between
+  neighboring zones is ignored. A full-wave check of a finished lens against the ray trace remains
+  the real test.
+- **Between the stored azimuths.** Rays at 45° and 135° are interpolated; a few solves there would
+  bound that error, which may matter at 532 nm and at steep angles. N = 8 at 90° is filled from 0°
+  and 180°.
+- **Optimization.** The Optiland surface runs on Optiland's NumPy backend. On its PyTorch backend
+  the phase coefficients could be optimized with the metasurface's efficiency in the merit
+  function.

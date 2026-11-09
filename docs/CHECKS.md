@@ -526,3 +526,80 @@ frame code: Optiland's own phase surface, and the engine solved at each ray's ow
 | Supercells, a ray where the zone is 3 posts wide, 10° in the glass and ±60° from the grating vector: direction and field against the engine's order (1, 0) at that azimuth | 0 and 2.4 × 10⁻¹⁶ |
 
 Both run on Optiland 0.6.2 and on its main branch of 2026-11-08. (2026-11-09.)
+
+## The C interface (`engine/tests/c_api.c`)
+
+The shared library (`rcwa_c`), through its C interface only, from a program compiled as C:
+
+| Check | Worst difference |
+|---|---|
+| A bare interface, air to glass at 30°: t_s and t_p against the Fresnel coefficients | 1.4 × 10⁻¹⁶ |
+| Lossless TiO₂ posts at θ 20°, φ 30°, mixed polarization, orders −4..4 by −4..4: R + T = 1 | 8 × 10⁻¹⁴ |
+| The same posts twice in a batch on two threads, against the single solve | 0 (bit for bit) |
+| A lossy grating over a film: absorbed power reported per layer, R + T + absorbed = 1 | 3 × 10⁻¹⁶ |
+| A lossy incident medium, and a shape in a layer that does not exist: refused with a message | |
+| A fin at 30°, an ellipse, a triangle and a ring through the new functions, lossless: R + T = 1; a fin across the ring's edge refused when solved | 10⁻¹³ |
+
+The same results on Windows (MSVC 19.44) and Linux (GCC 11.4, Ubuntu 22.04), where the library
+exports only the `rcwa_*` functions. (2026-11-09.)
+
+## 11. Turned rectangles, ellipses, polygons and nested shapes (`engine/tests/shapes.cpp`, `engine/tests/posts.cpp`)
+
+The 2D shapes now include rectangles turned by any angle, ellipses, polygons, and shapes nested
+inside others (a ring is a circle with a circle of the layer's material inside it). Their Fourier
+coefficients are exact: sincs in the rectangle's own axes, 2 J₁(g)/g for an ellipse with g in its
+own axes, and for a polygon a sum over its edges by the divergence theorem,
+(j/|k|²) Σ (kx ey − ky ex) e^{−ik·m} sinc(k·e/2), for each edge e with midpoint m. A nested shape
+adds the difference between its material and the one it lies in. Rectangles along the axes and
+circles keep their former formulas, so the results of checks 1–10 do not change. The normal field
+comes from the nearest point of each new shape's outline (an ellipse's as a polygon of 128
+corners), weighted inside an ellipse as inside a circle.
+
+**Against S4, the same rule and the same orders**, as in check 6, three more cases:
+
+| Case | Structure | Orders | Worst difference |
+|---|---|---|---|
+| `tio2_fins` | glass / TiO₂ fins 260 × 80, turned 30°, 600 nm, square 400 / air (a geometric-phase cell) | 37, 101 | 2.4 × 10⁻¹³ |
+| `ellipses_rings` | air / a silicon ellipse turned −20° and a TiO₂ ring, off center, 500 by 400 / glass | 41, 99 | 2.2 × 10⁻¹³ |
+| `polygons_nested` | glass / a silicon triangle; then a TiO₂ circle holding an absorbing square turned 20°, holding a quadrilateral hole, in a film, 500 by 450 / air | 41, 101 | 1.7 × 10⁻¹³ |
+
+θ, φ: (0, 0), (30, 0), (30, 40); TE and TM; every order. S4 takes polygon corners
+counterclockwise; `run_s4.py` orders them so. (2026-11-09.)
+
+**Without reference data** (`shapes`), each pair the same structure:
+
+| Check | Worst difference |
+|---|---|
+| Laurent: a rectangle turned by 180°, and by 90° with its widths swapped, against the rectangle | 2.9 × 10⁻¹³ |
+| Laurent: the rectangle as a polygon, either way round, square and 400 by 300 lattices | 3.5 × 10⁻¹³ |
+| Laurent: a circle as an ellipse of equal axes, turned 33°, on a 400 by 300 lattice | 5.7 × 10⁻¹³ |
+| Laurent: an ellipse turned by 90° with its axes swapped; a circle holding a circle of its own material | 0 |
+| Normal vectors: the problem turned by 90° about z (fin at 30° in x polarization against the fin at 120° in y, likewise an ellipse and a triangle): order (m, n) against (−n, m) | 1.1 × 10⁻¹³ |
+| Normal vectors: six lossless shapes in one layer, three nested, conical incidence: R + T = 1 | 2.5 × 10⁻¹³ |
+| Normal vectors: a mirror-symmetric layer (ellipse, diamond, ring, triangle), symmetric against full solve | 1.8 × 10⁻¹³ |
+| A fin at 30°, which shares no mirror with the cell: symmetry on and off give the same | 0 |
+| Refused: overlapping circles, a later circle covering an earlier one, a fin across a circle's edge, a polygon of two corners; touching shapes allowed | |
+
+**Convergence**, T₀₀ at 633 nm, orders −M..M by −M..M. Fin, ellipse and triangle at θ 20°, φ 30°,
+s in:
+
+| M | TiO₂ fin 30°, normal vectors | Laurent | Si ellipse 25°, normal vectors | Laurent | Si triangle, normal vectors | Laurent |
+|---|---|---|---|---|---|---|
+| 4 | 0.945649 | 0.939965 | 0.836485 | 0.882895 | 0.163943 | 0.200918 |
+| 6 | 0.945780 | 0.942289 | 0.898938 | 0.897719 | 0.159560 | 0.190893 |
+| 8 | 0.945596 | 0.942623 | 0.905530 | 0.901732 | 0.160686 | 0.183042 |
+| 10 | 0.945585 | 0.943437 | 0.906883 | 0.903702 | 0.160946 | 0.178042 |
+| 12 | 0.945557 | 0.943582 | 0.907163 | 0.904900 | 0.160623 | 0.174717 |
+
+A silicon ring (radii 180 and 90 nm, 400 nm tall, square 500, on glass), normal incidence:
+
+| M | 8 | 12 | 16 | 20 | 24 |
+|---|---|---|---|---|---|
+| Normal vectors | 0.472193 | 0.450746 | 0.444237 | 0.441450 | 0.440812 |
+| Laurent | 0.322178 | 0.354390 | 0.371667 | 0.383386 | 0.392607 |
+
+As for posts (check 7), the normal-vector rule settles within 2 × 10⁻³ by M = 8 for the fin, the
+ellipse and the triangle, where Laurent's still moves by 10⁻⁴ to 3 × 10⁻³ per step at M = 12. The
+ring, two close boundaries 90 nm apart in silicon, is the slowest: the normal-vector rule settles
+to 0.441 by M = 20–24, while Laurent's creeps up as 1/M and is still 0.05 short at M = 24; its
+extrapolation in 1/M from M = 20 and 24, (24 T₂₄ − 20 T₂₀) / 4, gives 0.439, so the two meet.

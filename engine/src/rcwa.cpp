@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <stdexcept>
+#include <string>
 
 namespace rcwa {
 
@@ -45,19 +46,203 @@ struct Harmonics {
     Index size() const { return static_cast<Index>(p.size()); }
 };
 
-// A layer's profile f(x, y): a background value and patches, each a shape with its own value.
-// Lengths are in units of the periods (the cell is the unit square).
+double sinc(double u) { return std::abs(u) < 1e-8 ? 1.0 - u * u / 6 : std::sin(u) / u; }
+
+double wrap(double d, double period) { return d - period * std::round(d / period); }
+
+// ---- Shapes in length units ----------------------------------------------------------------------
+// Rectangles at an angle, ellipses and polygons have their Fourier coefficients computed here, in
+// length units; rectangles along the axes and circles keep the cell-unit formulas of
+// patch_coefficient, so their results are unchanged. The outlines also serve the normal field and
+// the check that shapes nest rather than overlap.
+
+using Point = std::array<double, 2>;
+
+bool in_length_units(const Shape& s) {
+    return s.kind == Shape::Kind::ellipse || s.kind == Shape::Kind::polygon ||
+           (s.kind == Shape::Kind::rectangle && s.angle_deg != 0);
+}
+
+// cos and sin of the shape's angle: its first axis u = (c, s), the second v = (-s, c).
+Point axes(const Shape& s) {
+    const double a = s.angle_deg * pi / 180;
+    return {std::cos(a), std::sin(a)};
+}
+
+// A polygon's corners relative to its center, counterclockwise.
+std::vector<Point> polygon_corners(const Shape& s) {
+    if (s.vertices.size() < 3) throw std::invalid_argument("a polygon needs at least 3 corners");
+    std::vector<Point> v;
+    for (const Point& p : s.vertices) v.push_back({p[0] - s.cx, p[1] - s.cy});
+    double area2 = 0;
+    for (size_t i = 0; i < v.size(); ++i) {
+        const Point &a = v[i], &b = v[(i + 1) % v.size()];
+        area2 += a[0] * b[1] - b[0] * a[1];
+    }
+    if (!(std::abs(area2) > 0)) throw std::invalid_argument("a polygon has no area");
+    if (area2 < 0) std::reverse(v.begin(), v.end());
+    return v;
+}
+
+// The shape's outline relative to its center, counterclockwise: exact for rectangles and polygons,
+// a polygon of `round` corners for circles and ellipses.
+std::vector<Point> outline(const Shape& s, int round) {
+    if (s.kind == Shape::Kind::polygon) return polygon_corners(s);
+    const auto [c, sn] = axes(s);
+    const auto place = [&](double u, double v) { return Point{u * c - v * sn, u * sn + v * c}; };
+    if (s.kind == Shape::Kind::rectangle) {
+        const double a = s.sx / 2, b = s.sy / 2;
+        return {place(-a, -b), place(a, -b), place(a, b), place(-a, b)};
+    }
+    const double rx = s.sx, ry = s.kind == Shape::Kind::circle ? s.sx : s.sy;
+    std::vector<Point> v;
+    for (int i = 0; i < round; ++i) {
+        const double t = 2 * pi * i / round;
+        v.push_back(place(rx * std::cos(t), ry * std::sin(t)));
+    }
+    return v;
+}
+
+struct Nearest {
+    double d;       // the distance to the outline
+    Point q;        // the nearest point on it
+    Point normal;   // the normal of the edge it lies on
+};
+
+Nearest nearest_on(const std::vector<Point>& v, double x, double y) {
+    Nearest best{INFINITY, {0, 0}, {1, 0}};
+    for (size_t i = 0; i < v.size(); ++i) {
+        const Point &a = v[i], &b = v[(i + 1) % v.size()];
+        const double ex = b[0] - a[0], ey = b[1] - a[1], l2 = ex * ex + ey * ey;
+        if (!(l2 > 0)) continue;
+        const double t = std::clamp(((x - a[0]) * ex + (y - a[1]) * ey) / l2, 0.0, 1.0);
+        const Point q{a[0] + t * ex, a[1] + t * ey};
+        const double d = std::hypot(x - q[0], y - q[1]);
+        if (d < best.d) {
+            const double l = std::sqrt(l2);
+            best = {d, q, {ey / l, -ex / l}};
+        }
+    }
+    return best;
+}
+
+bool inside_polygon(const std::vector<Point>& v, double x, double y) {
+    bool in = false;
+    for (size_t i = 0, k = v.size() - 1; i < v.size(); k = i++)
+        if ((v[i][1] > y) != (v[k][1] > y) && x < (v[k][0] - v[i][0]) * (y - v[i][1]) / (v[k][1] - v[i][1]) + v[i][0])
+            in = !in;
+    return in;
+}
+
+// Negative inside the shape, positive outside, zero on its boundary, for a point (du, dv) from its
+// center; `corners` is a polygon's from polygon_corners. The sign is exact; near the boundary the
+// size is the distance to it within a factor of order one.
+double side_of(const Shape& s, const std::vector<Point>& corners, double du, double dv) {
+    const auto [c, sn] = axes(s);
+    const double u = du * c + dv * sn, v = -du * sn + dv * c;
+    switch (s.kind) {
+    case Shape::Kind::circle: return std::hypot(du, dv) - s.sx;
+    case Shape::Kind::ellipse: return (std::hypot(u / s.sx, v / s.sy) - 1) * std::min(s.sx, s.sy);
+    case Shape::Kind::rectangle: return std::max(std::abs(u) - s.sx / 2, std::abs(v) - s.sy / 2);
+    default: {
+        const double d = nearest_on(corners, du, dv).d;
+        return inside_polygon(corners, du, dv) ? -d : d;
+    }
+    }
+}
+
+// The integral of exp(-j (kx x + ky y)) over the shape, in length units, the shape in its place.
+cd shape_transform(const Shape& s, const std::vector<Point>& corners, double kx, double ky) {
+    const cd at = std::exp(-j * (kx * s.cx + ky * s.cy));
+    const auto [c, sn] = axes(s);
+    const double ku = kx * c + ky * sn, kv = -kx * sn + ky * c;
+    switch (s.kind) {
+    case Shape::Kind::rectangle: return s.sx * s.sy * sinc(ku * s.sx / 2) * sinc(kv * s.sy / 2) * at;
+    case Shape::Kind::circle:
+    case Shape::Kind::ellipse: {
+        const double rx = s.sx, ry = s.kind == Shape::Kind::circle ? s.sx : s.sy;
+        const double g = std::hypot(ku * rx, kv * ry);
+        return pi * rx * ry * (g < 1e-8 ? 1.0 : 2 * std::cyl_bessel_j(1, g) / g) * at;
+    }
+    default: {
+        // By the divergence theorem, a sum over the edges: each edge e from a to b, midpoint m,
+        // gives (kx ey - ky ex) exp(-j k.m) sinc(k.e / 2), and the sum times j / |k|^2.
+        const double k2 = kx * kx + ky * ky;
+        cd sum = 0;
+        double area2 = 0;
+        for (size_t i = 0; i < corners.size(); ++i) {
+            const Point &a = corners[i], &b = corners[(i + 1) % corners.size()];
+            const double ex = b[0] - a[0], ey = b[1] - a[1], mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+            area2 += a[0] * b[1] - b[0] * a[1];
+            sum += (kx * ey - ky * ex) * std::exp(-j * (kx * mx + ky * my)) * sinc((kx * ex + ky * ey) / 2);
+        }
+        return (k2 == 0 ? cd(area2 / 2) : j / k2 * sum) * at;
+    }
+    }
+}
+
+// For each shape of a 2D layer, the shape it lies inside (the innermost), or -1. A shape may lie
+// wholly inside an earlier one; any other overlap is refused. Decided from points on each shape's
+// boundary: those of shape i strictly inside shape k, and strictly outside.
+std::vector<int> containers(const Layer& L, const Stack& st) {
+    const size_t n = L.shapes.size();
+    std::vector<int> in(n, -1);
+    if (n < 2) return in;
+    const double Lx = st.period, Ly = st.period_y, tol = 1e-9 * std::max(Lx, Ly);
+    std::vector<std::vector<Point>> corners(n), samples(n);
+    for (size_t i = 0; i < n; ++i) {
+        const Shape& s = L.shapes[i];
+        if (s.kind == Shape::Kind::polygon) corners[i] = polygon_corners(s);
+        const std::vector<Point> v = outline(s, 64);
+        for (size_t e = 0; e < v.size(); ++e) {
+            const Point &a = v[e], &b = v[(e + 1) % v.size()];
+            for (int t = 0; t < 4; ++t) samples[i].push_back({a[0] + (b[0] - a[0]) * t / 4, a[1] + (b[1] - a[1]) * t / 4});
+        }
+    }
+    // Where shape i's boundary lies relative to shape k: inside (-1), outside (+1), across (0), or
+    // on it throughout (2).
+    const auto where = [&](size_t i, size_t k) {
+        const Shape &a = L.shapes[i], &b = L.shapes[k];
+        bool inside = false, outside = false;
+        for (const Point& p : samples[i]) {
+            const double m = side_of(b, corners[k], wrap(a.cx + p[0] - b.cx, Lx), wrap(a.cy + p[1] - b.cy, Ly));
+            inside = inside || m < -tol;
+            outside = outside || m > tol;
+        }
+        return inside && outside ? 0 : inside ? -1 : outside ? 1 : 2;
+    };
+    for (size_t i = 1; i < n; ++i)
+        for (size_t k = 0; k < i; ++k) {
+            const int a = where(i, k);
+            const std::string pair = "shapes " + std::to_string(k) + " and " + std::to_string(i) + " of a layer";
+            if (a == 0 || a == 2) throw std::invalid_argument(pair + " overlap; a shape may only lie wholly inside an earlier one");
+            if (a < 0) {
+                in[i] = int(k);  // the latest is the innermost
+            } else if (where(k, i) != 1) {
+                throw std::invalid_argument(pair + ": the later one covers the earlier; list the outer shape first");
+            }
+        }
+    return in;
+}
+
+// A layer's profile f(x, y): a background value and patches, each a shape with its own value, on
+// the value under it (the background, or the shape it lies inside). Lengths are in units of the
+// periods (the cell is the unit square), except for shapes in length units (in_length_units).
 struct Patch {
     Shape::Kind kind;
     double cx, cy, sx, sy;
-    cd value;
+    cd value, under;
+    bool length_units = false;
+    Shape shape{};
+    std::vector<Point> corners;
+    double lx = 1, ly = 1;  // the periods, for shapes in length units
 };
-
-double sinc(double u) { return std::abs(u) < 1e-8 ? 1.0 - u * u / 6 : std::sin(u) / u; }
 
 // Fourier coefficient (dp, dq) of the indicator of a patch over the unit cell. In 1D (two_d false),
 // y does not enter: rectangles are stripes.
 cd patch_coefficient(const Patch& s, int dp, int dq, bool two_d, double aspect) {
+    if (s.length_units)
+        return shape_transform(s.shape, s.corners, 2 * pi * dp / s.lx, 2 * pi * dq / s.ly) / (s.lx * s.ly);
     const double gx = 2 * pi * dp, gy = 2 * pi * dq;  // in units of 1 / period
     const cd phase = std::exp(-j * (gx * s.cx + gy * s.cy));
     if (s.kind == Shape::Kind::rectangle) {
@@ -99,7 +284,7 @@ public:
 
     cd coefficient(int dp, int dq) const {
         cd a = (dp == 0 && dq == 0) ? f0_ : cd(0.0);
-        for (const Patch& s : patches_) a += (s.value - f0_) * patch_coefficient(s, dp, dq, two_d_, aspect_);
+        for (const Patch& s : patches_) a += (s.value - s.under) * patch_coefficient(s, dp, dq, two_d_, aspect_);
         return a;
     }
 
@@ -164,17 +349,30 @@ std::vector<Patch> patches_of(const Layer& L, const Stack& st, bool invert) {
     const bool two_d = st.period_y > 0;
     auto value = [&](cd e) { return invert ? 1.0 / std::conj(e) : std::conj(e); };
     std::vector<Patch> out;
+    const cd background = value(L.eps);
     for (const Segment& s : L.segments) {
         if (!(s.x0 >= 0 && s.x1 <= 1 && s.x0 < s.x1)) throw std::invalid_argument("segment outside the period");
-        out.push_back({Shape::Kind::rectangle, (s.x0 + s.x1) / 2, 0.5, s.x1 - s.x0, 1.0, value(s.eps)});
+        out.push_back({Shape::Kind::rectangle, (s.x0 + s.x1) / 2, 0.5, s.x1 - s.x0, 1.0, value(s.eps), background});
     }
-    for (const Shape& s : L.shapes) {
-        if (!two_d) throw std::invalid_argument("shapes need a 2D stack (period_y > 0)");
-        if (s.kind == Shape::Kind::rectangle)
-            out.push_back({s.kind, s.cx / st.period, s.cy / st.period_y, s.sx / st.period, s.sy / st.period_y,
-                           value(s.eps)});
-        else  // a circle keeps its radius in units of the x period; patch_coefficient scales y
-            out.push_back({s.kind, s.cx / st.period, s.cy / st.period_y, s.sx / st.period, 0.0, value(s.eps)});
+    if (L.shapes.empty()) return out;
+    if (!two_d) throw std::invalid_argument("shapes need a 2D stack (period_y > 0)");
+    const std::vector<int> in = containers(L, st);
+    for (size_t i = 0; i < L.shapes.size(); ++i) {
+        const Shape& s = L.shapes[i];
+        if (!(s.sx > 0 && (s.sy > 0 || s.kind == Shape::Kind::circle)) && s.kind != Shape::Kind::polygon)
+            throw std::invalid_argument("a shape's size must be positive");
+        const cd under = in[i] < 0 ? background : value(L.shapes[size_t(in[i])].eps);
+        Patch p{s.kind, s.cx / st.period, s.cy / st.period_y, s.sx / st.period, s.sy / st.period_y, value(s.eps), under};
+        if (in_length_units(s)) {
+            p.length_units = true;
+            p.shape = s;
+            if (s.kind == Shape::Kind::polygon) p.corners = polygon_corners(s);
+            p.lx = st.period;
+            p.ly = st.period_y;
+        } else if (s.kind == Shape::Kind::circle) {
+            p.sy = 0.0;  // a circle keeps its radius in units of the x period; patch_coefficient scales y
+        }
+        out.push_back(std::move(p));
     }
     return out;
 }
@@ -195,8 +393,6 @@ struct NormalField {
     Mat xx, xy, yy;
 };
 
-double wrap(double d, double period) { return d - period * std::round(d / period); }
-
 // A 2D layer's shapes in length units, its segments as stripes along y.
 std::vector<Shape> shapes_of(const Layer& L, const Stack& st) {
     std::vector<Shape> shapes = L.shapes;
@@ -208,15 +404,52 @@ std::vector<Shape> shapes_of(const Layer& L, const Stack& st) {
 
 // Whether a 2D layer is unchanged by the mirror x -> -x (in_x) or y -> -y about the cell's origin
 // (the same mirror as about its center, by periodicity): every shape has a mirror image among them.
+// A shape's mirror image under x -> -x (in_x) or y -> -y.
+Shape mirrored(const Shape& s, bool in_x) {
+    Shape m = s;
+    (in_x ? m.cx : m.cy) *= -1;
+    m.angle_deg = -s.angle_deg;
+    for (Point& v : m.vertices) v[in_x ? 0 : 1] *= -1;
+    return m;
+}
+
+// Whether two shapes are the same, to tol, their centers compared modulo the periods.
+bool same_shape(const Shape& a, const Shape& b, double Lx, double Ly, double tol) {
+    if (a.kind != b.kind || a.eps != b.eps || std::abs(wrap(a.cx - b.cx, Lx)) > tol ||
+        std::abs(wrap(a.cy - b.cy, Ly)) > tol)
+        return false;
+    const auto eq = [&](double x, double y) { return std::abs(x - y) <= tol; };
+    const auto apart = [](double deg) {  // modulo 180 degrees
+        const double r = std::abs(std::fmod(deg, 180.0));
+        return std::min(r, 180 - r);
+    };
+    switch (a.kind) {
+    case Shape::Kind::circle: return eq(a.sx, b.sx);
+    case Shape::Kind::rectangle:
+    case Shape::Kind::ellipse:
+        if (a.kind == Shape::Kind::ellipse && eq(a.sx, a.sy)) return eq(b.sx, b.sy) && eq(a.sx, b.sx);
+        return (eq(a.sx, b.sx) && eq(a.sy, b.sy) && apart(a.angle_deg - b.angle_deg) <= 1e-9) ||
+               (eq(a.sx, b.sy) && eq(a.sy, b.sx) && apart(a.angle_deg - b.angle_deg - 90) <= 1e-9);
+    default: {
+        if (a.vertices.size() != b.vertices.size()) return false;
+        for (const Point& p : a.vertices) {
+            const bool found = std::any_of(b.vertices.begin(), b.vertices.end(), [&](const Point& q) {
+                return eq(p[0] - a.cx, q[0] - b.cx) && eq(p[1] - a.cy, q[1] - b.cy);
+            });
+            if (!found) return false;
+        }
+        return true;
+    }
+    }
+}
+
 bool mirror_symmetric(const Layer& L, const Stack& st, bool in_x) {
     const double Lx = st.period, Ly = st.period_y, tol = 1e-9 * std::max(Lx, Ly);
     const std::vector<Shape> shapes = shapes_of(L, st);
     for (const Shape& s : shapes) {
-        const bool found = std::any_of(shapes.begin(), shapes.end(), [&](const Shape& t) {
-            const double dx = in_x ? t.cx + s.cx : t.cx - s.cx, dy = in_x ? t.cy - s.cy : t.cy + s.cy;
-            return t.kind == s.kind && t.eps == s.eps && std::abs(t.sx - s.sx) <= tol &&
-                   std::abs(t.sy - s.sy) <= tol && std::abs(wrap(dx, Lx)) <= tol && std::abs(wrap(dy, Ly)) <= tol;
-        });
+        const Shape m = mirrored(s, in_x);
+        const bool found =
+            std::any_of(shapes.begin(), shapes.end(), [&](const Shape& t) { return same_shape(m, t, Lx, Ly, tol); });
         if (!found) return false;
     }
     return true;
@@ -226,12 +459,33 @@ NormalField normal_field(const Layer& L, const Stack& st, const Harmonics& h) {
     const double Lx = st.period, Ly = st.period_y;
     const std::vector<Shape> shapes = shapes_of(L, st);
     const double inscribed = 0.5 * std::min(Lx, Ly);
+    std::vector<std::vector<Point>> outlines(shapes.size());
+    for (size_t k = 0; k < shapes.size(); ++k)
+        if (in_length_units(shapes[k])) outlines[k] = outline(shapes[k], 128);
     const auto normal = [&](double x, double y) {
         double best = INFINITY, nx = 1, ny = 0, w = 1;
-        for (const Shape& s : shapes) {
+        for (size_t k = 0; k < shapes.size(); ++k) {
+            const Shape& s = shapes[k];
             const double du = wrap(x - s.cx, Lx), dv = wrap(y - s.cy, Ly);
             double d, ux, uy, ws = 1;
-            if (s.kind == Shape::Kind::circle) {
+            if (in_length_units(s)) {
+                // n from the nearest point of the outline (a fine polygon for an ellipse); inside an
+                // ellipse, weighted by sin^2 of its normalized radius, as inside a circle.
+                const Nearest q = nearest_on(outlines[k], du, dv);
+                d = q.d;
+                if (d > 1e-12 * std::max(Lx, Ly)) {
+                    ux = (du - q.q[0]) / d;
+                    uy = (dv - q.q[1]) / d;
+                } else {
+                    ux = q.normal[0];
+                    uy = q.normal[1];
+                }
+                if (s.kind == Shape::Kind::ellipse) {
+                    const auto [c, sn] = axes(s);
+                    const double rho = std::hypot((du * c + dv * sn) / s.sx, (-du * sn + dv * c) / s.sy);
+                    if (rho <= 1) ws = std::pow(std::sin(pi / 2 * rho), 2);
+                }
+            } else if (s.kind == Shape::Kind::circle) {
                 const double r = s.sx, rho = std::hypot(du, dv);
                 d = std::abs(rho - r);
                 ux = rho > 0 ? du / rho : 1.0;
