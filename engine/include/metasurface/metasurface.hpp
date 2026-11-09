@@ -1,28 +1,37 @@
-// metasurface.hpp — a metasurface post library (engine/tools/library, angle mode) and the choice of
-// posts for a target phase: everything a ray tracer's metasurface surface needs that is not the
-// ray tracer's own. docs/METASURFACE.md gives the model.
+// metasurface.hpp — a metasurface library (engine/tools/library, angle mode) and the choice of
+// meta-atoms for a target phase: everything a ray tracer's metasurface surface needs that is not
+// the ray tracer's own. docs/METASURFACE.md gives the model.
 //
-// THE LIBRARY. A CSV file: "# key=value" lines (lattice, period, height, incident, exit, ...), the
-// column names, then one row per wavelength, radius, theta and phi on a complete grid, each with
-// the zero order's Jones matrix t_ss, t_sp, t_ps, t_pp (first index out, second in). Lengths in
-// nm, angles in degrees. s is z x k (y at theta = 0) and p is k x s, for the incident wave and the
-// transmitted one alike (the engine's convention, engine/include/rcwa/rcwa.hpp).
+// THE LIBRARY. A CSV file: "# key=value" lines (lattice, period, height, incident, exit, atom,
+// symmetry, ...), the column names, then one row per wavelength, meta-atom parameters, theta and
+// phi on a complete grid, each with the zero order's Jones matrix t_ss, t_sp, t_ps, t_pp (first
+// index out, second in). The columns are wavelength, the atom's parameters by name (radius for a
+// round post; engine/include/metasurface/atoms.hpp lists the atoms), theta, phi, T_s, T_p and the
+// Jones matrix. Lengths in nm, angles in degrees. s is z x k (y at theta = 0) and p is k x s, for
+// the incident wave and the transmitted one alike (the engine's convention,
+// engine/include/rcwa/rcwa.hpp).
 //
-// SYMMETRY. Round posts: a square lattice is unchanged by turns of 90 degrees and by mirrors every
-// 45, a hexagonal one by turns of 60 and mirrors every 30. A turn leaves the Jones matrix in s and
-// p as it is; a mirror changes the sign of t_sp and t_ps. So the library need only cover phi from
-// 0 to 45 (square) or 30 (hexagonal), and any azimuth is folded into that range.
+// SYMMETRY. The file states the symmetry its cells share, lattice and meta-atom together, as Cn or
+// Cnv: unchanged by turns of 360 / n degrees about z and, for Cnv, by the mirror y -> -y too (and
+// so by mirrors every 180 / n degrees). A turn leaves the Jones matrix in s and p as it is; a
+// mirror changes the sign of t_sp and t_ps. So the library need only cover phi from 0 to 180 / n
+// (Cnv) or 360 / n (Cn), and any azimuth is folded into that range. Round posts are C4v in a
+// square lattice and C6v in a hexagonal one; a fin turned by 30 degrees is C2. A file without the
+// key, a post library from before atoms, is taken to be round posts.
 //
-// INTERPOLATION. Linear in each of wavelength, radius, theta and phi, of each entry's magnitude
-// and phase (the phase along the shorter arc), so a post's fast phase change with radius does not
-// pull its magnitude down between grid points as linear interpolation of the complex value would.
+// INTERPOLATION. Linear in each of wavelength, the parameters, theta and phi, of each entry's
+// magnitude and phase (the phase along the shorter arc), so an atom's fast phase change with its
+// size does not pull its magnitude down between grid points as linear interpolation of the
+// complex value would.
 #pragma once
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <complex>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -38,23 +47,49 @@ constexpr double kPi = 3.14159265358979323846;
 // t_ss, t_sp, t_ps, t_pp.
 using Jones = std::array<cd, 4>;
 
+// The symmetry of a library's cells: unchanged by turns of 360 / turns degrees about z and, if
+// mirror, by the mirror y -> -y. Written Cn or Cnv, n = turns.
+struct Symmetry {
+    int turns = 4;
+    bool mirror = true;
+};
+
+inline std::string symmetry_name(const Symmetry& s) { return "C" + std::to_string(s.turns) + (s.mirror ? "v" : ""); }
+
+inline bool parse_symmetry(const std::string& t, Symmetry* s) {
+    if (t.size() < 2 || t[0] != 'C' || !std::isdigit(static_cast<unsigned char>(t[1]))) return false;
+    const std::string rest = t.substr(2);
+    if (t[1] == '0' || (rest != "" && rest != "v")) return false;
+    s->turns = t[1] - '0';
+    s->mirror = rest == "v";
+    return true;
+}
+
+// The azimuths a library of this symmetry covers: 0 to this many degrees.
+inline double azimuth_range(const Symmetry& s) { return (s.mirror ? 180.0 : 360.0) / s.turns; }
+
 struct Library {
     bool hexagonal = false;
-    // A supercell library (engine/tools/supercell): the design order of a zone of N posts. Its
-    // "radius" is 1 / N, its phi the azimuth from the zone's grating vector, folded by the one
-    // mirror y -> -y into 0..180. The file holds each Jones matrix in the engine's s and p, which
-    // turn with the azimuth (s at 180 is minus s at 0); load() puts them in a basis fixed to the
-    // grating, so that they can be interpolated in phi: in, e1 = the grating's y made normal to the
-    // incident ray and e2 = k x e1; out, f1 and f2 the same for the order's direction.
+    // A supercell library (engine/tools/supercell): the design order of a zone of N posts. Its one
+    // parameter is 1 / N, its phi the azimuth from the zone's grating vector, folded by the one
+    // mirror y -> -y (C1v) into 0..180. The file holds each Jones matrix in the engine's s and p,
+    // which turn with the azimuth (s at 180 is minus s at 0); load() puts them in a basis fixed to
+    // the grating, so that they can be interpolated in phi: in, e1 = the grating's y made normal
+    // to the incident ray and e2 = k x e1; out, f1 and f2 the same for the order's direction.
     bool supercell = false;
+    std::string atom = "post";                   // the meta-atom (atoms.hpp), or "supercell"
+    std::vector<std::string> names;              // its parameters, as the columns name them
+    Symmetry symmetry;
     double period = 0, height = 0;
     std::vector<double> n_incident, n_exit;      // per wavelength
-    std::vector<double> wavelength, radius, theta, phi;  // the grid, ascending
-    std::vector<Jones> data;                     // [((w * R + r) * T + t) * P + p]
+    std::vector<double> wavelength, theta, phi;  // the grids, ascending
+    std::vector<std::vector<double>> params;     // a grid per parameter, ascending
+    std::vector<Jones> data;                     // by wavelength, each parameter, theta, phi; phi fastest
     std::string error;                           // why loading failed, if it did
 
+    // A library of one parameter (round posts, supercells): the entry at grid points w, r, t, p.
     const Jones& at(size_t w, size_t r, size_t t, size_t p) const {
-        return data[((w * radius.size() + r) * theta.size() + t) * phi.size() + p];
+        return data[((w * params[0].size() + r) * theta.size() + t) * phi.size() + p];
     }
 };
 
@@ -130,21 +165,22 @@ inline void to_grating_basis(Library& L) {
         return dot(s, s) > 1e-24 ? unit(s) : V{0, 1, 0};
     };
     const double deg = kPi / 180;
+    const std::vector<double>& inverse_n = L.params[0];
     for (size_t w = 0; w < L.wavelength.size(); ++w)
-        for (size_t r = 0; r < L.radius.size(); ++r)
+        for (size_t r = 0; r < inverse_n.size(); ++r)
             for (size_t t = 0; t < L.theta.size(); ++t)
                 for (size_t p = 0; p < L.phi.size(); ++p) {
                     const double th = L.theta[t] * deg, ph = L.phi[p] * deg;
                     const V k{std::sin(th) * std::cos(ph), std::sin(th) * std::sin(ph), std::cos(th)};
                     const double ni = L.n_incident[w], ne = L.n_exit[w];
-                    const double tx = (ni * k[0] + L.wavelength[w] * L.radius[r] / L.period) / ne, ty = ni * k[1] / ne;
+                    const double tx = (ni * k[0] + L.wavelength[w] * inverse_n[r] / L.period) / ne, ty = ni * k[1] / ne;
                     if (tx * tx + ty * ty >= 1) continue;
                     const V d{tx, ty, std::sqrt(1 - tx * tx - ty * ty)};
                     const V s = engine_s(k), pk = cross(k, s), s1 = engine_s(d), p1 = cross(d, s1);
                     const V e1 = normal_to(k), e2 = cross(k, e1), f1 = normal_to(d), f2 = cross(d, f1);
                     const double M[2][2] = {{dot(s, e1), dot(s, e2)}, {dot(pk, e1), dot(pk, e2)}};   // engine in <- fixed in
                     const double Q[2][2] = {{dot(f1, s1), dot(f1, p1)}, {dot(f2, s1), dot(f2, p1)}};   // fixed out <- engine out
-                    Jones& j = L.data[((w * L.radius.size() + r) * L.theta.size() + t) * L.phi.size() + p];
+                    Jones& j = L.data[((w * inverse_n.size() + r) * L.theta.size() + t) * L.phi.size() + p];
                     const cd J[2][2] = {{j[0], j[1]}, {j[2], j[3]}};
                     cd F[2][2] = {};
                     for (int a = 0; a < 2; ++a)
@@ -186,7 +222,7 @@ inline std::shared_ptr<const Library> load(const std::string& path) {
     try {
         std::string line;
         bool columns = false;
-        struct Row { double w, r, t, p; Jones j; };
+        struct Row { double w; std::vector<double> q; double t, p; Jones j; };
         std::vector<Row> rows;
         std::map<std::string, std::string> keys;
         while (std::getline(f, line)) {
@@ -202,8 +238,16 @@ inline std::shared_ptr<const Library> load(const std::string& path) {
                 continue;
             }
             if (!columns) {
+                // wavelength, the parameters, theta, phi, ...; a supercell library: posts, wavelength, theta, phi, ...
                 lib->supercell = line.rfind("posts,wavelength,theta,phi,", 0) == 0;
-                if (!lib->supercell && line.rfind("wavelength,radius,theta,phi,", 0) != 0) {
+                const size_t angles = line.find(",theta,phi,");
+                if (lib->supercell) {
+                    lib->names = {"1/N"};
+                } else if (line.rfind("wavelength,", 0) == 0 && angles != std::string::npos && angles > 10) {
+                    std::stringstream in(line.substr(11, angles - 11));
+                    std::string name;
+                    while (std::getline(in, name, ',')) lib->names.push_back(name);
+                } else {
                     lib->error = "not a library in angle mode (engine/tools/library thetas=...) or of supercells: " + path;
                     return lib;
                 }
@@ -211,19 +255,31 @@ inline std::shared_ptr<const Library> load(const std::string& path) {
                 continue;
             }
             const std::vector<double> v = detail::numbers(line);
-            if (v.size() != 14) throw std::runtime_error("a row without 14 numbers: " + line);
-            const Jones j{cd(v[6], v[7]), cd(v[8], v[9]), cd(v[10], v[11]), cd(v[12], v[13])};
-            if (lib->supercell) rows.push_back({v[1], 1.0 / v[0], v[2], v[3], j});
-            else rows.push_back({v[0], v[1], v[2], v[3], j});
+            const size_t P = lib->names.size();
+            if (v.size() != P + 13) throw std::runtime_error("a row without " + std::to_string(P + 13) + " numbers: " + line);
+            const double* m = &v[P + 5];
+            const Jones j{cd(m[0], m[1]), cd(m[2], m[3]), cd(m[4], m[5]), cd(m[6], m[7])};
+            if (lib->supercell) rows.push_back({v[1], {1.0 / v[0]}, v[2], v[3], j});
+            else rows.push_back({v[0], std::vector<double>(v.begin() + 1, v.begin() + 1 + long(P)), v[P + 1], v[P + 2], j});
         }
+        if (!columns) throw std::runtime_error("no column names");
         for (const char* k : {"lattice", "period", "height", "incident", "exit"})
             if (!keys.count(k)) throw std::runtime_error(std::string("the header has no ") + k);
         lib->hexagonal = keys["lattice"] == "hexagonal";
         lib->period = std::stod(keys["period"]);
         lib->height = std::stod(keys["height"]);
+        lib->atom = lib->supercell ? "supercell" : keys.count("atom") ? keys["atom"] : "post";
+        if (keys.count("symmetry")) {
+            if (!parse_symmetry(keys["symmetry"], &lib->symmetry)) throw std::runtime_error("symmetry is Cn or Cnv: " + keys["symmetry"]);
+        } else {
+            lib->symmetry = lib->supercell ? Symmetry{1, true} : lib->hexagonal ? Symmetry{6, true} : Symmetry{4, true};
+        }
+        if (!lib->supercell && (lib->hexagonal ? 6 : 4) % lib->symmetry.turns != 0)
+            throw std::runtime_error("a " + keys["lattice"] + " lattice cannot have the symmetry " + keys["symmetry"]);
+        lib->params.resize(lib->names.size());
         for (const Row& r : rows) {
             detail::insert_sorted(lib->wavelength, r.w);
-            detail::insert_sorted(lib->radius, r.r);
+            for (size_t i = 0; i < r.q.size(); ++i) detail::insert_sorted(lib->params[i], r.q[i]);
             detail::insert_sorted(lib->theta, r.t);
             detail::insert_sorted(lib->phi, r.p);
         }
@@ -233,14 +289,16 @@ inline std::shared_ptr<const Library> load(const std::string& path) {
         if (lib->n_exit.size() == 1) lib->n_exit.resize(lib->wavelength.size(), lib->n_exit[0]);
         if (lib->n_incident.size() != lib->wavelength.size() || lib->n_exit.size() != lib->wavelength.size())
             throw std::runtime_error("the media's indices do not match the wavelengths");
-        const size_t n = lib->wavelength.size() * lib->radius.size() * lib->theta.size() * lib->phi.size();
+        size_t n = lib->wavelength.size() * lib->theta.size() * lib->phi.size();
+        for (const auto& g : lib->params) n *= g.size();
         if (rows.size() > n || (!lib->supercell && rows.size() != n))
-            throw std::runtime_error("the rows are not a complete grid of wavelength, radius, theta and phi");
+            throw std::runtime_error("the rows are not a complete grid of wavelength, the parameters, theta and phi");
         lib->data.assign(n, Jones{});
         std::vector<bool> seen(n, false);
         for (const Row& r : rows) {
-            const size_t k = ((size_t(detail::find(lib->wavelength, r.w)) * lib->radius.size() + size_t(detail::find(lib->radius, r.r))) *
-                                  lib->theta.size() + size_t(detail::find(lib->theta, r.t))) * lib->phi.size() + size_t(detail::find(lib->phi, r.p));
+            size_t k = size_t(detail::find(lib->wavelength, r.w));
+            for (size_t i = 0; i < r.q.size(); ++i) k = k * lib->params[i].size() + size_t(detail::find(lib->params[i], r.q[i]));
+            k = (k * lib->theta.size() + size_t(detail::find(lib->theta, r.t))) * lib->phi.size() + size_t(detail::find(lib->phi, r.p));
             if (seen[k]) throw std::runtime_error("a row appears twice");
             seen[k] = true;
             lib->data[k] = r.j;
@@ -249,10 +307,11 @@ inline std::shared_ptr<const Library> load(const std::string& path) {
             detail::to_grating_basis(*lib);
             detail::fill_phi(*lib, seen);
         }
-        const double fold = lib->supercell ? 180 : lib->hexagonal ? 30 : 45;
+        const double fold = azimuth_range(lib->symmetry);
         if (lib->theta.front() != 0) throw std::runtime_error("the library needs theta = 0");
         if (lib->phi.size() > 1 && (lib->phi.front() > 1e-9 || lib->phi.back() < fold - 1e-9))
-            throw std::runtime_error("phi must run from 0 to " + std::to_string(int(fold)) + " degrees for this lattice");
+            throw std::runtime_error("phi must run from 0 to " + std::to_string(int(fold)) + " degrees for the symmetry " +
+                                     symmetry_name(lib->symmetry));
     } catch (const std::exception& e) {
         auto bad = std::make_shared<Library>();
         bad->error = path + ": " + e.what();
@@ -261,38 +320,53 @@ inline std::shared_ptr<const Library> load(const std::string& path) {
     return lib;
 }
 
-// The Jones matrix of the post of radius r (nm) at wavelength w (nm), for incidence at theta from
-// the normal (degrees, in the incident medium) in the plane at azimuth phi from the lattice's x
-// axis. False if w, r or theta is outside the library.
-inline bool jones(const Library& L, double w, double r, double theta, double phi, Jones* out) {
+// The Jones matrix of the meta-atom with parameters q (in the library's order) at wavelength w
+// (nm), for incidence at theta from the normal (degrees, in the incident medium) in the plane at
+// azimuth phi from the lattice's x axis. False if w, a parameter or theta is outside the library.
+inline bool jones(const Library& L, double w, const std::vector<double>& q, double theta, double phi, Jones* out) {
+    if (q.size() != L.params.size()) return false;
     // Fold the azimuth: turns, then a mirror.
-    const double turn = L.supercell ? 360 : L.hexagonal ? 60 : 90, half = turn / 2;
+    const double turn = 360.0 / L.symmetry.turns, half = turn / 2;
     double a = std::fmod(phi, turn);
     if (a < 0) a += turn;
     bool mirrored = false;
-    if (a > half) {
+    if (L.symmetry.mirror && a > half) {
         a = turn - a;
         mirrored = true;
     }
     if (L.phi.size() == 1) a = L.phi[0];  // a library at one azimuth: taken as it is
-    size_t iw, ir, it, ip;
-    double fw, fr, ft, fp;
-    if (!detail::bracket(L.wavelength, w, &iw, &fw) || !detail::bracket(L.radius, r, &ir, &fr) ||
-        !detail::bracket(L.theta, theta, &it, &ft) || !detail::bracket(L.phi, a, &ip, &fp))
-        return false;
-    const auto step = [](const std::vector<double>& g, size_t i) { return std::min(i + 1, g.size() - 1); };
-    const size_t w1 = step(L.wavelength, iw), r1 = step(L.radius, ir), t1 = step(L.theta, it), p1 = step(L.phi, ip);
-    using detail::blend;
-    const auto in_phi = [&](size_t w_, size_t r_, size_t t_) { return blend(L.at(w_, r_, t_, ip), L.at(w_, r_, t_, p1), fp); };
-    const auto in_theta = [&](size_t w_, size_t r_) { return blend(in_phi(w_, r_, it), in_phi(w_, r_, t1), ft); };
-    const auto in_radius = [&](size_t w_) { return blend(in_theta(w_, ir), in_theta(w_, r1), fr); };
-    Jones j = blend(in_radius(iw), in_radius(w1), fw);
+    // The grids from the outermost: wavelength, the parameters, theta, phi.
+    std::vector<const std::vector<double>*> g{&L.wavelength};
+    std::vector<double> x{w};
+    for (size_t k = 0; k < q.size(); ++k) g.push_back(&L.params[k]), x.push_back(q[k]);
+    g.push_back(&L.theta), x.push_back(theta);
+    g.push_back(&L.phi), x.push_back(a);
+    const size_t D = g.size();
+    std::vector<size_t> i(D), stride(D);
+    std::vector<double> f(D);
+    for (size_t d = 0; d < D; ++d)
+        if (!detail::bracket(*g[d], x[d], &i[d], &f[d])) return false;
+    stride[D - 1] = 1;
+    for (size_t d = D - 1; d > 0; --d) stride[d - 1] = stride[d] * g[d]->size();
+    // Blended from the innermost grid out: phi, theta, the last parameter, ..., wavelength.
+    const std::function<Jones(size_t, size_t)> at = [&](size_t d, size_t base) -> Jones {
+        if (d == D) return L.data[base];
+        const Jones lo = at(d + 1, base + i[d] * stride[d]);
+        if (f[d] == 0) return lo;
+        return detail::blend(lo, at(d + 1, base + std::min(i[d] + 1, g[d]->size() - 1) * stride[d]), f[d]);
+    };
+    Jones j = at(0, 0);
     if (mirrored) {
         j[1] = -j[1];
         j[2] = -j[2];
     }
     *out = j;
     return true;
+}
+
+// A library of one parameter: the post of radius r (nm), or for a supercell library 1 / N.
+inline bool jones(const Library& L, double w, double r, double theta, double phi, Jones* out) {
+    return jones(L, w, std::vector<double>{r}, theta, phi, out);
 }
 
 // The media's indices at wavelength w (nm), linearly between the library's.
@@ -311,7 +385,7 @@ inline void media(const Library& L, double w, double* n_incident, double* n_exit
 // THE CHOICE OF POSTS. For a target phase psi, the post whose normal-incidence transmission at the
 // design wavelength, scaled so its square is the power transmitted (t sqrt(n_exit / n_incident)),
 // is nearest e^{i psi} in the complex plane. Tabulated over psi in `bins` steps on a radius grid
-// 20 times finer than the library's.
+// 20 times finer than the library's. Libraries of one parameter only, so far.
 struct Choice {
     std::vector<double> radius;  // per phase bin
     bool ok = false;
@@ -319,16 +393,17 @@ struct Choice {
 
 inline Choice choose(const Library& L, double design_nm, int bins = 3600) {
     Choice c;
-    if (L.radius.empty()) return c;
+    if (L.params.size() != 1 || L.params[0].empty()) return c;
+    const std::vector<double>& radius = L.params[0];
     double ni, ne;
     media(L, design_nm, &ni, &ne);
     const double scale = std::sqrt(ne / ni);
     std::vector<double> rs;
     std::vector<cd> ts;
-    for (size_t i = 0; i < L.radius.size(); ++i) {
-        const int sub = i + 1 < L.radius.size() ? 20 : 1;
+    for (size_t i = 0; i < radius.size(); ++i) {
+        const int sub = i + 1 < radius.size() ? 20 : 1;
         for (int k = 0; k < sub; ++k) {
-            const double r = L.radius[i] + (i + 1 < L.radius.size() ? (L.radius[i + 1] - L.radius[i]) * k / sub : 0.0);
+            const double r = radius[i] + (i + 1 < radius.size() ? (radius[i + 1] - radius[i]) * k / sub : 0.0);
             Jones j;
             if (!jones(L, design_nm, r, 0, 0, &j)) return c;
             rs.push_back(r);
@@ -370,12 +445,15 @@ inline std::shared_ptr<const Library> zone_average(const Library& L, const Choic
         return Z;
     }
     Z->hexagonal = L.hexagonal;
+    Z->atom = L.atom;
+    Z->names = L.names;
+    Z->symmetry = L.symmetry;
     Z->period = L.period;
     Z->height = L.height;
     Z->n_incident = L.n_incident;
     Z->n_exit = L.n_exit;
     Z->wavelength = L.wavelength;
-    Z->radius = {0.0};
+    Z->params = {{0.0}};
     Z->theta = L.theta;
     Z->phi = L.phi;
     const size_t bins = c.radius.size();

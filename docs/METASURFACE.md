@@ -7,9 +7,10 @@ libraries (`engine/tools/library`, `engine/tools/supercell`) and the lookup a su
 (`engine/include/metasurface/metasurface.hpp`). The example host is Optiland (`examples/optiland`).
 
 The libraries come from the RCWA solver ([RCWA.md](RCWA.md)), which takes any stack of patterned
-layers. The library tools and the lookup are written for one kind of meta-atom so far: a round
-post, described by its radius, which keeps polarization at normal incidence and has the lattice's
-full symmetry. [PRIOR_ART.md](PRIOR_ART.md) compares the model with published work.
+layers. A library can be made of any of seven meta-atoms (posts, holes, rings, squares, crosses,
+fins, ellipses; [The library](#the-library)), and the lookup reads any of them. The choice of
+meta-atoms for a phase, the zone average and the supercells still take round posts, set by their
+radius. [PRIOR_ART.md](PRIOR_ART.md) compares the model with published work.
 
 Why it matters: a phase-only ray trace (a diffractive surface) assumes that all the light goes
 where the phase sends it. A metasurface sends only part of it there, and that part depends on the
@@ -166,23 +167,78 @@ there.
 
 ## The library
 
-Written by `engine/tools/library` in its angle mode. A header of `# key=value` lines records the
-lattice, the period, the height, the media and the rule; then one row per wavelength, radius,
-θ and azimuth, with the zero-order Jones matrix t_ss, t_sp, t_ps, t_pp (first index out, second
-in) in the engine's s and p (s = z × k, p = k × s). The lattice's symmetry reduces the azimuth
-to 0–45° (square) or 0–30° (hexagonal); a mirror changes the sign of t_sp and t_ps.
+A library holds one meta-atom per cell of a square or hexagonal lattice, standing on the substrate
+in a layer of the given height, surrounded by the top medium. Each meta-atom is set by named
+parameters (lengths in nm, angles in degrees):
 
-The lookup interpolates linearly in radius, θ and azimuth and between the library's wavelengths.
-It needs the design wavelength in the library, with θ = 0. A ray steeper than the library's largest
-θ gets no value: a surface should vignette it rather than invent one.
+| Atom | Parameters | What |
+|---|---|---|
+| `post` | radius | A round post. |
+| `hole` | radius | A round hole in a film of the atom's material. |
+| `ring` | radius, ratio | A round post with a round hole in its center; ratio is the hole's radius over the post's, from 0 to below 1. |
+| `square` | width | A square post, its sides along the lattice. |
+| `cross` | length, width | Two arms along the lattice, length tip to tip, width across. |
+| `fin` | length, width, angle | A rectangular post; its length lies along an axis turned by angle from x, counterclockwise. |
+| `ellipse` | rx, ry, angle | An elliptical post; semi-axis rx along its axis, turned by angle, and ry across. |
+
+A size of 0 is no atom (for a hole, an unbroken film). An atom must not reach its neighbors: in a
+square lattice its extent along x and y stays under the period; in a hexagonal one its
+circumscribed circle stays under half the period. A cross wider than it is long, and a ring whose
+hole is as large as the ring, are refused. `engine/include/metasurface/atoms.hpp` holds the
+catalog; a new kind of atom is a few lines there.
+
+`engine/tools/library` writes the library. Each parameter takes a list or a range, so a library
+can span several at once:
+
+```
+library atom=post radius=0:140:5 period=300 height=700 post=2.4 substrate=1.457 \
+        wavelengths=633 thetas=0:25:5 phis=0,15,30,45 out=posts.csv
+library atom=fin length=240 width=60:120:20 angle=0:180:15 period=400 height=600 post=2.4 \
+        thetas=0:20:10 phis=0:180:30 out=fins.csv
+```
+
+A header of `# key=value` lines records the atom, the symmetry, the lattice, the period, the
+height, the media and the rule. Then come the column names: wavelength, the atom's parameters by
+name, θ, the azimuth φ, the power transmitted for s and p in, and the zero-order Jones matrix
+t_ss, t_sp, t_ps, t_pp (first index out, second in) in the engine's s and p (s = z × k,
+p = k × s). There is one row per point of the full grid. The Jones matrix is complete, so an atom
+that mixes polarizations, such as a turned fin, is described as fully as a round post.
+
+**Symmetry.** The header states the symmetry every cell of the library shares, lattice and atom
+together, as Cn or Cnv. Cn means unchanged by turns of 360/n degrees about the normal. Cnv adds the
+mirror y → −y, and with it mirrors every 180/n degrees. A turn leaves the Jones matrix in s and p
+as it is, and a mirror changes the sign of t_sp and t_ps. So the azimuths need only run from 0 to
+180/n degrees (Cnv) or 360/n (Cn), and the lookup folds any azimuth into that range. The tool
+works out the symmetry from the atom and its parameter grid:
+
+| Atom | Square lattice | Hexagonal lattice | Azimuths to cover |
+|---|---|---|---|
+| post, hole, ring | C4v | C6v | 0–45°, 0–30° |
+| square, cross | C4v | C2v | 0–45°, 0–90° |
+| fin, ellipse, every angle a multiple of 90° | C2v | C2v | 0–90° |
+| fin, ellipse, any other angle | C2 | C2 | 0–180° |
+
+A file without a symmetry line, from before meta-atoms, is read as round posts, C4v or C6v. A
+hexagonal lattice is solved as its rectangular cell with an atom at the center and one at each
+corner. Its orders are the points of the hexagonal reciprocal lattice within a circle, which keeps
+the lattice's 60° turns and its mirrors, so that folding by C6v is exact. A rectangular block of
+orders would not keep them, and the fold would then be off by the truncation error (10⁻² at
+−4..4). It also leaves out the cell's orders with m + n odd, which carry nothing, so the solve is
+smaller.
+
+The lookup interpolates linearly in each parameter, θ and azimuth and between the library's
+wavelengths, in the magnitude and phase of each entry. It needs the design wavelength in the
+library, with θ = 0. A ray steeper than the library's largest θ, or a parameter outside its grid,
+gets no value: a surface should vignette that ray rather than invent one.
 
 ## Limits and next steps
 
-- **Other meta-atoms.** The library tools and the lookup take one round post per cell, set by its
-  radius. Fins, ellipses, holes, crosses and multilayer meta-atoms need a library described by
-  named parameters, with its symmetry stated in the file, and a full Jones matrix that does not
-  assume the element keeps polarization. The solver already takes those shapes, turned at any
-  angle and nested ([RCWA.md](RCWA.md)).
+- **Choosing meta-atoms for a phase.** The choice of atoms for a target phase and the zone average
+  take libraries of one parameter: round posts, or any atom set by one size, such as holes or
+  squares. The supercells build round posts only. Fins turned for a geometric phase, and atoms of
+  two parameters chosen for two phases at once, need a choice of their own. The lookup already
+  answers for any library; the Python port in `examples/optiland` reads libraries whose one
+  parameter is a radius (posts, holes) so far.
 - **Light outside the design order** is dropped rather than traced, and coupling between
   neighboring zones is ignored. A full-wave check of a finished lens against the ray trace remains
   the real test.

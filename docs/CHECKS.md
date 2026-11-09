@@ -603,3 +603,53 @@ ellipse and the triangle, where Laurent's still moves by 10⁻⁴ to 3 × 10⁻�
 ring, two close boundaries 90 nm apart in silicon, is the slowest: the normal-vector rule settles
 to 0.441 by M = 20–24, while Laurent's creeps up as 1/M and is still 0.05 short at M = 24; its
 extrapolation in 1/M from M = 20 and 24, (24 T₂₄ − 20 T₂₀) / 4, gives 0.439, so the two meet.
+
+**Ties in the normal field.** Inside a corner, a point on the bisector is equally near two edges.
+The normal there was taken from whichever edge came first in the outline, so a shape's own turns
+and mirrors did not map the field onto itself. A cross lit at azimuths 15° and 285°, the same
+problem turned by 270°, differed by 2 × 10⁻⁵ (check 12). Such a point now takes the direction of
+the sum of the tied edges' directions, which the shape's symmetries keep, and the two agree to
+5 × 10⁻¹¹. Where the directions cancel (midway between two parallel edges) either one serves,
+since the method uses only n nᵀ. The tables above are unchanged to the digits shown, and checks
+1–10 do not use outlines.
+
+## 12. Meta-atom libraries (`engine/tests/atoms.cpp`)
+
+A library can now be made of seven meta-atoms (post, hole, ring, square, cross, fin, ellipse;
+[METASURFACE.md](METASURFACE.md#the-library)), each set by named parameters, and states the
+symmetry its cells share. The lookup folds any azimuth into the range the library covers by that
+symmetry, and interpolates in every parameter. Each case below is a small library (TiO₂-like
+n = 2.4, 500 nm tall, period 400, on glass, from the glass side, 633 nm, orders −4..4), solved,
+written, loaded back and looked up:
+
+| Library | Symmetry | Azimuths stored | Folded azimuths against a direct solve | Worst difference |
+|---|---|---|---|---|
+| round posts, square lattice | C4v | 0, 15, 30, 45 | 105, 60, 330 | 4 × 10⁻¹¹ |
+| rings (ratio 0.5), square | C4v | 0, 15, 30, 45 | 75, 195 | 5 × 10⁻¹¹ |
+| holes, hexagonal, Laurent's rule | C6v | 0, 15, 30 | 45, 75, 195, 315 | 6 × 10⁻¹¹ |
+| holes, hexagonal, normal vectors | C6v | 0, 15, 30 | 45, 75, 195, 315 | 8 × 10⁻⁸ |
+| squares, hexagonal | C2v | 0, 30, 60, 90 | 120, 240, 330 | 6 × 10⁻¹¹ |
+| crosses, square | C4v | 0, 15, 30, 45 | 60, 165, 285 | 6 × 10⁻¹¹ |
+| fins at 0°, square | C2v | 0, 30, 60, 90 | 150, 240, 300 | 6 × 10⁻¹¹ |
+| fins at 30°, square | C2 | 0 to 180 by 30 | 210, 300, −90 | 6 × 10⁻¹¹ |
+| ellipses at 25°, hexagonal | C2 | 0 to 180 by 60 | 240, 300 | 5 × 10⁻¹¹ |
+
+θ = 20°; the Jones matrix entries compared. A folded azimuth that lands on the grid must give the
+direct solve at that azimuth, to the 10 decimals the file keeps. That checks the symmetry claimed
+for each atom and the sign a mirror gives t_sp and t_ps. At the grid points themselves the lookup
+returns the solve to 7 × 10⁻¹¹.
+
+**Hexagonal lattices.** The first run folded hexagonal holes with errors of 10⁻²: the lattice is
+solved as its rectangular cell, and a rectangular block of orders does not keep the lattice's 60°
+turns, so the fold was off by the truncation error. The orders are now the hexagonal reciprocal
+lattice within a circle (`atoms.hpp`, `lattice_options`), leaving out the cell's orders with
+m + n odd, which carry nothing. With Laurent's rule the fold is then exact. With normal vectors it
+is good to 8 × 10⁻⁸: the normal field is sampled on the rectangular cell's grid, which is not
+sixfold symmetric; a turn by 180°, which that grid keeps, agrees to 7 × 10⁻¹¹.
+
+Also checked: a fin library at 0° and 30° is C2; the lookup refuses a parameter outside the grid
+and the wrong number of parameters; the choice of atoms refuses a library of several parameters;
+the catalog refuses a cross wider than long, a ring whose hole is as large as the ring, a fin or
+a square that reaches its neighbors, a negative size and an unknown atom; and the example post
+and supercell libraries, written before meta-atoms, load as round posts (C4v) and supercells
+(C1v). (2026-11-09.)

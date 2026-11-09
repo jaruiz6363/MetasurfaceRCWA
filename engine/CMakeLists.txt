@@ -77,6 +77,11 @@ add_executable(shapes tests/shapes.cpp)
 target_link_libraries(shapes PRIVATE rcwa)
 add_test(NAME shapes COMMAND shapes)
 
+add_executable(atoms tests/atoms.cpp)
+target_link_libraries(atoms PRIVATE rcwa)
+target_include_directories(atoms PRIVATE include)
+add_test(NAME atoms COMMAND atoms ${CMAKE_SOURCE_DIR}/../examples/libraries)
+
 add_executable(c_api tests/c_api.c)
 target_link_libraries(c_api PRIVATE rcwa_c)
 if(NOT MSVC)

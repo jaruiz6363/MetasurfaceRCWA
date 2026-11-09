@@ -53,7 +53,7 @@ Python.
 | `engine/include/rcwa/` | The solver's interfaces: `rcwa.hpp` (C++) and `rcwa_c.h` (C, for the shared library). |
 | `engine/src/` | The solver. |
 | `engine/include/metasurface/` | `metasurface.hpp`: the metasurface library lookup a ray tracer needs, header-only. |
-| `engine/tools/` | `library` and `supercell` build metasurface libraries; `stacked` compares stacked post layers with single layers; `msquery` answers lookups, for checking ports. |
+| `engine/tools/` | `library` builds metasurface libraries of any meta-atom (posts, holes, rings, squares, crosses, fins, ellipses); `supercell` builds supercell libraries; `stacked` compares stacked post layers with single layers; `msquery` answers lookups, for checking ports. |
 | `engine/tests/` | The checks run by `ctest`. |
 | `examples/python/` | The shared library from Python through `ctypes`: a coating, a grating and a post library. |
 | `examples/libraries/` | Example post and supercell libraries (TiO₂ posts, 300 nm lattice, 633 nm). |
@@ -81,10 +81,12 @@ reference results are committed, so they are needed only to rerun those comparis
 ## Status
 
 The solver covers isotropic materials and shapes made of rectangles and ellipses at any angle,
-circles, polygons, and shapes nested inside others (rings, hollow and core–shell posts). The
-metasurface tools cover round posts. Next: metasurface libraries for any meta-atom, described by
-named parameters and with their symmetry stated, so that fins, holes and multilayer elements can
-be used as posts are now.
+circles, polygons, and shapes nested inside others (rings, hollow and core–shell posts). Metasurface
+libraries can be made of seven meta-atoms (posts, holes, rings, squares, crosses, fins, ellipses),
+each set by named parameters, with the symmetry their cells share stated in the file. The choice
+of meta-atoms for a phase and the zone average still take atoms of one parameter (posts, holes,
+squares), and the supercells round posts. Next: choosing atoms of several parameters, such as fins
+turned for a geometric phase, and the Python port of the general lookup.
 
 ## License
 

@@ -107,21 +107,41 @@ struct Nearest {
     double d;       // the distance to the outline
     Point q;        // the nearest point on it
     Point normal;   // the normal of the edge it lies on
+    Point away;     // the unit vector from the nearest point to (x, y); where several edges are
+                    // equally near (on a bisector inside a corner), the direction of the sum of
+                    // theirs, so that the field keeps the shape's symmetries (unless they cancel)
 };
 
 Nearest nearest_on(const std::vector<Point>& v, double x, double y) {
-    Nearest best{INFINITY, {0, 0}, {1, 0}};
-    for (size_t i = 0; i < v.size(); ++i) {
+    // Edge i's nearest point to (x, y); false for an edge of no length.
+    const auto on_edge = [&](size_t i, Point* q, Point* normal) {
         const Point &a = v[i], &b = v[(i + 1) % v.size()];
         const double ex = b[0] - a[0], ey = b[1] - a[1], l2 = ex * ex + ey * ey;
-        if (!(l2 > 0)) continue;
+        if (!(l2 > 0)) return false;
         const double t = std::clamp(((x - a[0]) * ex + (y - a[1]) * ey) / l2, 0.0, 1.0);
-        const Point q{a[0] + t * ex, a[1] + t * ey};
+        *q = {a[0] + t * ex, a[1] + t * ey};
+        const double l = std::sqrt(l2);
+        *normal = {ey / l, -ex / l};
+        return true;
+    };
+    Nearest best{INFINITY, {0, 0}, {1, 0}, {1, 0}};
+    Point q, normal;
+    for (size_t i = 0; i < v.size(); ++i) {
+        if (!on_edge(i, &q, &normal)) continue;
         const double d = std::hypot(x - q[0], y - q[1]);
-        if (d < best.d) {
-            const double l = std::sqrt(l2);
-            best = {d, q, {ey / l, -ex / l}};
+        if (d < best.d) best = {d, q, normal, {1, 0}};
+    }
+    if (best.d > 0 && best.d < INFINITY) {
+        best.away = {(x - best.q[0]) / best.d, (y - best.q[1]) / best.d};
+        const double tie = 1e-9 * (1 + best.d);
+        double sx = 0, sy = 0;
+        for (size_t i = 0; i < v.size(); ++i) {
+            if (!on_edge(i, &q, &normal)) continue;
+            const double d = std::hypot(x - q[0], y - q[1]);
+            if (d <= best.d + tie) sx += (x - q[0]) / d, sy += (y - q[1]) / d;
         }
+        const double s = std::hypot(sx, sy);
+        if (s > 1e-6) best.away = {sx / s, sy / s};
     }
     return best;
 }
@@ -474,8 +494,8 @@ NormalField normal_field(const Layer& L, const Stack& st, const Harmonics& h) {
                 const Nearest q = nearest_on(outlines[k], du, dv);
                 d = q.d;
                 if (d > 1e-12 * std::max(Lx, Ly)) {
-                    ux = (du - q.q[0]) / d;
-                    uy = (dv - q.q[1]) / d;
+                    ux = q.away[0];
+                    uy = q.away[1];
                 } else {
                     ux = q.normal[0];
                     uy = q.normal[1];

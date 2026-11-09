@@ -1,33 +1,42 @@
-// A metasurface post library: the zero-order transmission of a lattice of round posts, as a
-// function of radius and wavelength, at normal incidence. The posts stand on the substrate, in the
+// A metasurface library: the zero-order transmission of a lattice of meta-atoms (round posts,
+// holes, rings, squares, crosses, fins, ellipses; engine/include/metasurface/atoms.hpp), as a
+// function of the atom's parameters and the wavelength. The atoms stand on the substrate, in the
 // top medium; light comes from the substrate, as in a metalens, or from the top.
 //
 //   library key=value ...
+//     atom=post (or hole, ring, square, cross, fin, ellipse)
+//     the atom's parameters, each a list or from:to:step, e.g. radius=0:180:5, or for a fin
+//     length=200 width=40:120:20 angle=0:180:15 (angle defaults to 0); radii= is radius=
 //     period=400 height=600 post=2.4 substrate=1.46 top=1   lengths in nm; indices n or n+ki
+//       (post= is the atom's material, whatever the atom)
 //     lattice=square | hexagonal   from=substrate | top   rule=normal-vector | laurent
-//     wavelengths=633[,532,...]   radii=0:180:5 (from:to:step; 0 is no post)
-//     orders=8 (harmonics -8..8 by -8..8)   threads=0 (all)   out=library.csv
-//     thetas=0:30:5 phis=0,15,30,45   angles in degrees: the angle mode, below
+//     wavelengths=633[,532,...]   orders=8 (harmonics -8..8 by -8..8)   threads=0 (all)
+//     thetas=0:30:5 phis=0,15,30,45   angles in degrees: the angle mode, below   out=library.csv
 // post, substrate and top may each be a list, one index per wavelength.
 //
-// Writes, per wavelength and radius: T (power, every transmitted order), T00, the zero order's
-// complex transmission t (E along y in, E along y out; a round post does not mix polarizations at
-// normal incidence) and its phase, unwrapped along the radius and relative to the first radius.
-// t refers to the exit side of the posts (x = y = 0), in exp(-i w t).
+// ANGLE MODE (thetas given, or any atom but post): the zero order's full 2 x 2 Jones matrix, for
+// incidence at theta from the normal in the incident medium and in the plane at azimuth phi from
+// the lattice's x axis, for a metasurface surface in a ray tracer (docs/METASURFACE.md). Each row
+// is one wavelength, set of parameters, theta and phi: t_ss, t_sp, t_ps, t_pp, the first index
+// the transmitted wave's, the second the incident wave's, in the engine's s (z x k; y at
+// theta = 0) and p (k x s), phases at x = y = 0 and the exit side. Two solves per row, s in and p
+// in. Lines starting # before the column names record the atom, the symmetry its cells share
+// (phis need only cover 0 to 180 / n for Cnv, 360 / n for Cn), the lattice, the media and the
+// solver, as key=value. An atom other than post without thetas: theta 0 and phi 0 only.
+//
+// POST TABLE (atom=post, no thetas): per wavelength and radius, T (power, every transmitted
+// order), T00, the zero order's complex transmission t (E along y in, E along y out; a round post
+// does not mix polarizations at normal incidence) and its phase, unwrapped along the radius and
+// relative to the first radius. t refers to the exit side of the posts (x = y = 0), in exp(-i w t).
 //
 // A hexagonal lattice (period = the distance between neighbors) is solved as its rectangular cell,
-// period by period * sqrt(3), with a post at the center and one at the corners; orders in y go to
-// orders * sqrt(3) to keep the same resolution. The cell's extra orders (m + n odd) carry nothing.
-//
-// ANGLE MODE (thetas given): the zero order's full 2 x 2 Jones matrix, for incidence at theta from
-// the normal in the incident medium and in the plane at azimuth phi from the lattice's x axis, for
-// a metasurface surface in a ray tracer (docs/METASURFACE.md). Each row is one wavelength, radius,
-// theta and phi: t_ss, t_sp, t_ps, t_pp, the first index the transmitted wave's, the second the
-// incident wave's, in the engine's s (z x k; y at theta = 0) and p (k x s), phases at x = y = 0
-// and the exit side. Two solves per row, s in and p in. Lines starting # before the column names
-// record the lattice, the media and the solver, as key=value.
+// period by period * sqrt(3), with an atom at the center and one at the corners. Its orders are the
+// hexagonal reciprocal lattice within a circle, keeping the lattice's symmetry
+// (atoms.hpp, lattice_options).
+#include "metasurface/atoms.hpp"
 #include "rcwa/rcwa.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -85,12 +94,14 @@ std::vector<rcwa::cd> parse_indices(const std::string& s, size_t wavelengths) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    std::map<std::string, std::string> arg{{"period", "400"}, {"height", "600"}, {"post", "2.4"},
+    std::map<std::string, std::string> arg{{"atom", "post"}, {"period", "400"}, {"height", "600"}, {"post", "2.4"},
                                            {"substrate", "1.46"}, {"top", "1"}, {"wavelengths", "633"},
-                                           {"radii", "0:180:5"}, {"orders", "8"}, {"threads", "0"},
+                                           {"radii", ""}, {"orders", "8"}, {"threads", "0"},
                                            {"lattice", "square"}, {"from", "substrate"},
                                            {"rule", "normal-vector"}, {"thetas", ""}, {"phis", "0"},
                                            {"out", "library.csv"}};
+    for (const ms::AtomKind& k : ms::atom_kinds())
+        for (const std::string& p : k.parameters) arg[p] = "";
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         const auto eq = a.find('=');
@@ -101,87 +112,68 @@ int main(int argc, char** argv) {
         arg[a.substr(0, eq)] = a.substr(eq + 1);
     }
     try {
-        const double period = std::stod(arg["period"]), height = std::stod(arg["height"]);
-        const std::vector<double> lambdas = parse_list(arg["wavelengths"]), radii = parse_list(arg["radii"]);
-        const std::vector<rcwa::cd> posts = parse_indices(arg["post"], lambdas.size()),
-                                    subs = parse_indices(arg["substrate"], lambdas.size()),
-                                    tops = parse_indices(arg["top"], lambdas.size());
-        for (double r : radii)
-            if (r < 0 || r >= period / 2) throw std::invalid_argument("radii must lie in [0, period / 2)");
+        const std::string atom = arg["atom"];
+        const ms::AtomKind& kind = ms::atom_kind(atom);
+        if (!arg["radii"].empty()) arg["radius"] = arg["radii"];
+        if (atom == "post" && arg["radius"].empty()) arg["radius"] = "0:180:5";
+        if (arg["angle"].empty()) arg["angle"] = "0";
+        // Parameters this atom does not take must not be given.
+        for (const ms::AtomKind& k : ms::atom_kinds())
+            for (const std::string& p : k.parameters) {
+                const bool ours = std::find(kind.parameters.begin(), kind.parameters.end(), p) != kind.parameters.end();
+                if (!ours && !arg[p].empty() && !(p == "angle" && arg[p] == "0"))
+                    throw std::invalid_argument(atom + " takes no " + p);
+                if (ours && arg[p].empty()) throw std::invalid_argument(atom + " needs " + p + "=");
+            }
+
+        ms::LibrarySpec s;
+        s.atom = atom;
+        for (const std::string& p : kind.parameters) s.params.push_back(parse_list(arg[p]));
+        s.period = std::stod(arg["period"]);
+        s.height = std::stod(arg["height"]);
+        s.wavelengths = parse_list(arg["wavelengths"]);
+        s.n_atom = parse_indices(arg["post"], s.wavelengths.size());
+        s.n_substrate = parse_indices(arg["substrate"], s.wavelengths.size());
+        s.n_top = parse_indices(arg["top"], s.wavelengths.size());
         const std::string lattice = arg["lattice"], from = arg["from"];
         if (lattice != "square" && lattice != "hexagonal") throw std::invalid_argument("lattice is square or hexagonal");
         if (from != "substrate" && from != "top") throw std::invalid_argument("from is substrate or top");
         if (arg["rule"] != "normal-vector" && arg["rule"] != "laurent") throw std::invalid_argument("rule is normal-vector or laurent");
-        const bool hex = lattice == "hexagonal", up = from == "substrate";
-        const double period_y = hex ? period * std::sqrt(3.0) : period;
-        const int orders = std::stoi(arg["orders"]);
+        s.hexagonal = lattice == "hexagonal";
+        s.from_substrate = from == "substrate";
+        s.laurent = arg["rule"] == "laurent";
+        s.orders = std::stoi(arg["orders"]);
+        s.threads = std::stoi(arg["threads"]);
 
-        const bool angles = !arg["thetas"].empty();
-        const std::vector<double> thetas = angles ? parse_list(arg["thetas"]) : std::vector<double>{0.0},
-                                  phis = angles ? parse_list(arg["phis"]) : std::vector<double>{0.0};
-
-        // The jobs: per wavelength, radius, theta and phi, s in (and in the angle mode p in).
-        std::vector<rcwa::Job> jobs;
-        for (size_t w = 0; w < lambdas.size(); ++w)
-            for (double r : radii)
-                for (double th : thetas)
-                    for (double ph : phis) {
-                        const rcwa::cd n_post = posts[w], n_sub = subs[w], n_top = tops[w];
-                        rcwa::Stack st{period, up ? n_sub * n_sub : n_top * n_top, up ? n_top * n_top : n_sub * n_sub, {}};
-                        st.period_y = period_y;
-                        rcwa::Layer L{height, n_top * n_top, {}, {}};
-                        if (r > 0) {
-                            L.shapes.push_back(rcwa::Shape::circle(period / 2, period_y / 2, r, n_post * n_post));
-                            if (hex) L.shapes.push_back(rcwa::Shape::circle(0, 0, r, n_post * n_post));
-                        }
-                        st.layers.push_back(L);
-                        rcwa::Options o{orders};
-                        o.laurent_only = arg["rule"] == "laurent";
-                        if (hex) o.max_order_y = int(std::lround(orders * std::sqrt(3.0)));
-                        jobs.push_back({st, {lambdas[w], th, ph, 1.0, 0.0}, o});
-                        if (angles) jobs.push_back({st, {lambdas[w], th, ph, 0.0, 1.0}, o});
-                    }
-        const std::vector<rcwa::Result> results = rcwa::solve_all(jobs, std::stoi(arg["threads"]));
-        const auto zero_order = [](const rcwa::Result& res) {
-            for (const auto& o : res.orders)
-                if (o.m == 0 && o.n == 0) return o;
-            return rcwa::Order{};
-        };
-
-        std::ofstream f(arg["out"]);
-        if (!f) throw std::runtime_error("cannot write " + arg["out"]);
-        if (angles) {
-            const auto both = [](const std::vector<rcwa::cd>& v) {
-                std::string s;
-                for (const auto& n : v) s += (s.empty() ? "" : ",") + std::to_string(n.real()) + (n.imag() != 0 ? "+" + std::to_string(n.imag()) + "i" : "");
-                return s;
-            };
-            f << "# metasurface library, angle mode (engine/tools/library.cpp)\n"
-              << "# lattice=" << lattice << "\n# period=" << period << "\n# height=" << height
-              << "\n# incident=" << both(up ? subs : tops) << "\n# exit=" << both(up ? tops : subs)
-              << "\n# post=" << both(posts) << "\n# surround=" << both(tops) << "\n# from=" << from
-              << "\n# rule=" << arg["rule"] << "\n# orders=" << orders << "\n# units=nm\n";
-            f << "wavelength,radius,theta,phi,T_s,T_p,tss_re,tss_im,tsp_re,tsp_im,tps_re,tps_im,tpp_re,tpp_im\n";
-            size_t k = 0;
-            for (double lam : lambdas)
-                for (double r : radii)
-                    for (double th : thetas)
-                        for (double ph : phis) {
-                            const rcwa::Order s = zero_order(results[k]), p = zero_order(results[k + 1]);
-                            char line[400];
-                            std::snprintf(line, sizeof line,
-                                          "%g,%g,%g,%g,%.10f,%.10f,%.10f,%.10f,%.10f,%.10f,%.10f,%.10f,%.10f,%.10f\n", lam, r,
-                                          th, ph, results[k].T, results[k + 1].T, s.ts.real(), s.ts.imag(), p.ts.real(),
-                                          p.ts.imag(), s.tp.real(), s.tp.imag(), p.tp.real(), p.tp.imag());
-                            f << line;
-                            k += 2;
-                        }
-            std::printf("%zu solves written to %s\n", jobs.size(), arg["out"].c_str());
+        if (atom != "post" || !arg["thetas"].empty()) {
+            if (!arg["thetas"].empty()) {
+                s.thetas = parse_list(arg["thetas"]);
+                s.phis = parse_list(arg["phis"]);
+            }
+            const std::vector<ms::LibraryRow> rows = ms::solve_library(s);
+            ms::write_library(s, rows, arg["out"]);
+            std::printf("%zu solves written to %s (symmetry %s)\n", 2 * rows.size(), arg["out"].c_str(),
+                        ms::symmetry_name(ms::atom_symmetry(s.atom, s.params, s.hexagonal)).c_str());
             return 0;
         }
+
+        // The post table, at normal incidence.
+        const std::vector<double>& radii = s.params[0];
+        std::vector<rcwa::Job> jobs;
+        for (size_t w = 0; w < s.wavelengths.size(); ++w)
+            for (double r : radii) {
+                const rcwa::cd e_sub = s.n_substrate[w] * s.n_substrate[w], e_top = s.n_top[w] * s.n_top[w];
+                rcwa::Stack st{s.period, s.from_substrate ? e_sub : e_top, s.from_substrate ? e_top : e_sub, {}};
+                st.period_y = s.hexagonal ? s.period * std::sqrt(3.0) : s.period;
+                st.layers.push_back(ms::atom_layer("post", {r}, s.height, s.period, s.hexagonal, s.n_atom[w] * s.n_atom[w], e_top));
+                jobs.push_back({st, {s.wavelengths[w], 0.0, 0.0, 1.0, 0.0}, ms::lattice_options(s.orders, s.hexagonal, s.laurent)});
+            }
+        const std::vector<rcwa::Result> results = rcwa::solve_all(jobs, s.threads);
+        std::ofstream f(arg["out"]);
+        if (!f) throw std::runtime_error("cannot write " + arg["out"]);
         f << "wavelength,radius,T,T00,t_re,t_im,phase_deg\n";
         size_t k = 0;
-        for (double lam : lambdas) {
+        for (double lam : s.wavelengths) {
             double first = 0, last = 0;
             for (size_t i = 0; i < radii.size(); ++i, ++k) {
                 const rcwa::Result& res = results[k];
