@@ -84,9 +84,10 @@ The solver covers isotropic materials and shapes made of rectangles and ellipses
 circles, polygons, and shapes nested inside others (rings, hollow and core–shell posts). Metasurface
 libraries can be made of seven meta-atoms (posts, holes, rings, squares, crosses, fins, ellipses),
 each set by named parameters, with the symmetry their cells share stated in the file. The choice
-of meta-atoms for a phase and the zone average still take atoms of one parameter (posts, holes,
-squares), and the supercells round posts. Next: choosing atoms of several parameters, such as fins
-turned for a geometric phase, and the Python port of the general lookup.
+of meta-atoms for a phase and the zone average take any of them, for a stated polarization channel,
+so turned fins give a geometric phase; the Python port for Optiland does the same. The supercells
+still take round posts. Next: supercells of any atom, and interpolating fin angles in a frame that
+turns with the fin.
 
 ## License
 

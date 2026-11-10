@@ -1,8 +1,8 @@
 # A metasurface surface in Optiland
 
-A metasurface of posts on a plane, for [Optiland](https://github.com/HarrisonKramer/optiland): a
-target phase, realized by posts from an RCWA library, with the design order's efficiency and Jones
-matrix at each ray's wavelength and angle of incidence. [docs/METASURFACE.md](../../docs/METASURFACE.md)
+A metasurface of meta-atoms on a plane, for [Optiland](https://github.com/HarrisonKramer/optiland): a
+target phase, realized by posts, fins or other atoms from an RCWA library, with the design
+order's efficiency and Jones matrix at each ray's wavelength and angle of incidence. [docs/METASURFACE.md](../../docs/METASURFACE.md)
 gives the model.
 
 | File | What |
@@ -18,7 +18,7 @@ also need the engine built (see the repository's README): `msquery`, `library` a
 
 ```
 python metalens.py
-python check_port.py
+python check_port.py [msquery] [more libraries .csv ...]
 python check_optiland.py
 ```
 
@@ -45,7 +45,15 @@ form, diffraction order 1; a negative A₁ focuses. The rest of the keywords go 
 | `"supercell"` | The zone solved whole, from the supercell library beside the post library (`tio2_300_supercells.csv`); beyond its widest zone, blended into the zone average. The most complete. |
 | `"sampled"` | The zone average of the posts, times sinc(π/N) for the N posts a zone holds where the ray lands. |
 | `"continuous"` | The zone average alone, as if the posts were continuous. |
-| `"local"` | The one post at the intercept, less the design phase: only for a phase that never wraps (a weak corrector, a uniform waveplate). |
+| `"local"` | The one atom at the intercept, less the design phase: only for a phase that never wraps (a weak corrector, a uniform waveplate). |
+
+**Other meta-atoms.** Any library from `engine/tools/library` works: posts, holes, rings, squares,
+crosses, fins, ellipses. `"supercell"` needs round posts; the other modes take any atom. `channel`
+says which polarization the phase is meant for, in and out: `"y>y"` (the default) for atoms that
+keep a linear polarization, and `"x+iy>x-iy"` or `"x-iy>x+iy"` for fins giving a geometric phase.
+For those, the design order carries only the converted light, so in an unpolarized trace a little
+under half the power, and in a polarized trace the field of the right circular polarization.
+See [Choosing meta-atoms](../../docs/METASURFACE.md#choosing-meta-atoms).
 
 **How it fits into Optiland.** Optiland's phase surface already deflects each ray by the phase
 gradient and adds the phase to its path. `MetasurfaceInteractionModel` keeps that and replaces the

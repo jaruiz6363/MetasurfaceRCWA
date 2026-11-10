@@ -37,6 +37,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace ms {
@@ -131,11 +132,14 @@ inline bool bracket(const std::vector<double>& g, double x, size_t* i, double* f
 }
 
 // Between a and b, weight f of b: magnitude and phase each linearly, the phase the shorter way.
+// Where one is zero, or they are opposite (b = -a, a sign the symmetry sets, as for t_sp at
+// azimuths mirrored about a mirror plane, zero in between), linearly through zero: the shorter way
+// is undefined there, and the entry does pass through zero.
 inline cd blend(cd a, cd b, double f) {
     if (f == 0) return a;
     if (f == 1) return b;
     const double ma = std::abs(a), mb = std::abs(b);
-    if (ma == 0 || mb == 0) return a + f * (b - a);
+    if (ma == 0 || mb == 0 || std::abs(a + b) <= 1e-12 * (ma + mb)) return a + f * (b - a);
     double d = std::arg(b) - std::arg(a);
     d -= 2 * kPi * std::round(d / (2 * kPi));
     return std::polar(ma + f * (mb - ma), std::arg(a) + f * d);
@@ -382,62 +386,123 @@ inline void media(const Library& L, double w, double* n_incident, double* n_exit
     *n_exit = L.n_exit[i] + f * (L.n_exit[j] - L.n_exit[i]);
 }
 
-// THE CHOICE OF POSTS. For a target phase psi, the post whose normal-incidence transmission at the
-// design wavelength, scaled so its square is the power transmitted (t sqrt(n_exit / n_incident)),
-// is nearest e^{i psi} in the complex plane. Tabulated over psi in `bins` steps on a radius grid
-// 20 times finer than the library's. Libraries of one parameter only, so far.
+// THE DESIGN CHANNEL: the polarization the target phase is meant for, going in and coming out, at
+// normal incidence. Written "in>out", each x, y, x+iy or x-iy (field components along the lattice's
+// x and y, in exp(-i w t), normalized; x+iy turns from x towards y in time); "y" is "y>y".
+//   y>y (the default), x>x   an atom that keeps a linear polarization, such as a round post
+//   x+iy>x-iy, x-iy>x+iy     the geometric (Pancharatnam-Berry) phase of a turned fin: circular in,
+//                            the opposite circular out, the phase twice the fin's angle
+// The channel's amplitude is out^H J in, J in x and y. At normal incidence the engine's s is y and
+// its p is -x, in and out, so J_xx = t_pp, J_xy = -t_ps, J_yx = -t_sp, J_yy = t_ss.
+struct Channel {
+    std::array<cd, 2> in{0.0, 1.0}, out{0.0, 1.0};  // x and y components
+    std::string name = "y>y";
+};
+
+inline bool parse_channel(const std::string& text, Channel* c) {
+    const auto vector = [](const std::string& s, std::array<cd, 2>* v) {
+        const double h = std::sqrt(0.5);
+        if (s == "x") *v = {1.0, 0.0};
+        else if (s == "y") *v = {0.0, 1.0};
+        else if (s == "x+iy") *v = {h, cd(0, h)};
+        else if (s == "x-iy") *v = {h, cd(0, -h)};
+        else return false;
+        return true;
+    };
+    const size_t gt = text.find('>');
+    const std::string a = gt == std::string::npos ? text : text.substr(0, gt), b = gt == std::string::npos ? text : text.substr(gt + 1);
+    if (!vector(a, &c->in) || !vector(b, &c->out)) return false;
+    c->name = a + ">" + b;
+    return true;
+}
+
+// The amplitude of channel ch in the Jones matrix j (the engine's s and p, at normal incidence).
+inline cd channel_amplitude(const Jones& j, const Channel& ch) {
+    const cd J[2][2] = {{j[3], -j[2]}, {-j[1], j[0]}};
+    cd a = 0;
+    for (int o = 0; o < 2; ++o)
+        for (int i = 0; i < 2; ++i) a += std::conj(ch.out[size_t(o)]) * J[o][i] * ch.in[size_t(i)];
+    return a;
+}
+
+// THE CHOICE OF META-ATOMS. For a target phase psi, the atom whose amplitude in the design channel
+// at normal incidence and the design wavelength, scaled so its square is the power transmitted
+// (a sqrt(n_exit / n_incident)), is nearest e^{i psi} in the complex plane: nearest in phase and
+// transmission together. Tabulated over psi in `bins` steps, searching every combination of the
+// parameters on a grid finer than the library's: 20 steps to each of its intervals for a library
+// of one parameter, 8 for more. For a fin library in a circular channel the search finds both the
+// width that converts best and the angle that gives the phase.
 struct Choice {
-    std::vector<double> radius;  // per phase bin
+    std::vector<std::vector<double>> atoms;  // per phase bin, the atom's parameters
     bool ok = false;
 };
 
-inline Choice choose(const Library& L, double design_nm, int bins = 3600) {
+inline Choice choose(const Library& L, double design_nm, const Channel& ch = Channel{}, int bins = 3600) {
     Choice c;
-    if (L.params.size() != 1 || L.params[0].empty()) return c;
-    const std::vector<double>& radius = L.params[0];
+    if (L.params.empty() || L.supercell) return c;
     double ni, ne;
     media(L, design_nm, &ni, &ne);
     const double scale = std::sqrt(ne / ni);
-    std::vector<double> rs;
-    std::vector<cd> ts;
-    for (size_t i = 0; i < radius.size(); ++i) {
-        const int sub = i + 1 < radius.size() ? 20 : 1;
-        for (int k = 0; k < sub; ++k) {
-            const double r = radius[i] + (i + 1 < radius.size() ? (radius[i + 1] - radius[i]) * k / sub : 0.0);
-            Jones j;
-            if (!jones(L, design_nm, r, 0, 0, &j)) return c;
-            rs.push_back(r);
-            ts.push_back(j[0] * scale);
-        }
+    const int sub = L.params.size() == 1 ? 20 : 8;
+    std::vector<std::vector<double>> fine;  // each parameter's finer grid
+    for (const auto& g : L.params) {
+        std::vector<double> f;
+        for (size_t i = 0; i < g.size(); ++i)
+            for (int k = 0; k < (i + 1 < g.size() ? sub : 1); ++k)
+                f.push_back(g[i] + (i + 1 < g.size() ? (g[i + 1] - g[i]) * k / sub : 0.0));
+        fine.push_back(f);
     }
-    c.radius.resize(size_t(bins));
+    std::vector<std::vector<double>> qs{{}};  // every combination, the last parameter fastest
+    for (const auto& f : fine) {
+        std::vector<std::vector<double>> next;
+        for (const auto& head : qs)
+            for (double x : f) {
+                next.push_back(head);
+                next.back().push_back(x);
+            }
+        qs = next;
+    }
+    std::vector<cd> ts;
+    for (const auto& q : qs) {
+        Jones j;
+        if (!jones(L, design_nm, q, 0, 0, &j)) return c;
+        ts.push_back(channel_amplitude(j, ch) * scale);
+    }
+    c.atoms.resize(size_t(bins));
     for (int b = 0; b < bins; ++b) {
         const cd target = std::polar(1.0, 2 * kPi * (b + 0.5) / bins);
         size_t best = 0;
         for (size_t i = 1; i < ts.size(); ++i)
             if (std::norm(ts[i] - target) < std::norm(ts[best] - target)) best = i;
-        c.radius[size_t(b)] = rs[best];
+        c.atoms[size_t(b)] = qs[best];
     }
     c.ok = true;
     return c;
 }
 
-inline double post_for(const Choice& c, double psi) {
-    const int bins = int(c.radius.size());
+// The atom chosen for target phase psi (radians).
+inline const std::vector<double>& atom_for(const Choice& c, double psi) {
+    const int bins = int(c.atoms.size());
     double u = std::fmod(psi / (2 * kPi), 1.0);
     if (u < 0) u += 1;
-    return c.radius[size_t(std::min(bins - 1, int(u * bins)))];
+    return c.atoms[size_t(std::min(bins - 1, int(u * bins)))];
 }
 
-// THE ZONE AVERAGE. Where the phase wraps, every 2 pi zone holds the same run of posts, and the
-// field after them, J(post(psi)) as a function of the target phase psi, repeats with psi: it is a
+// A library of one parameter: the post radius (or the one size) for psi.
+inline double post_for(const Choice& c, double psi) { return atom_for(c, psi)[0]; }
+
+// THE ZONE AVERAGE. Where the phase wraps, every 2 pi zone holds the same run of atoms, and the
+// field after them, J(atom(psi)) as a function of the target phase psi, repeats with psi: it is a
 // sum of orders c_m e^{i m psi}, order m focusing as a diffractive surface's order m does. The
 // design order is m = 1, and its Jones matrix is the average over a zone
-//     c_1 = (1 / 2 pi) integral over psi of J(post(psi)) e^{-i psi},
+//     c_1 = (1 / 2 pi) integral over psi of J(atom(psi)) e^{-i psi},
 // at each wavelength, theta and phi: |c_1|^2 is the power that order gets, and its phase what the
-// posts add to the design phase. It does not depend on the offset (the average is over every psi).
-// Returned as a library of one radius, 0, on the library's own wavelengths, thetas and phis, so
-// jones() interpolates and folds it as it does the posts; the average is over the choice's bins.
+// atoms add to the design phase. It does not depend on the offset (the average is over every psi).
+// It is the whole Jones matrix of the order, whatever the channel: for fins chosen for a circular
+// channel, the light of the other circular polarization goes to order -1 and the unconverted light
+// to order 0, so c_1 keeps only the converted part, as it should.
+// Returned as a library of one parameter, 0, on the library's own wavelengths, thetas and phis, so
+// jones() interpolates and folds it as it does the atoms; the average is over the choice's bins.
 inline std::shared_ptr<const Library> zone_average(const Library& L, const Choice& c) {
     auto Z = std::make_shared<Library>();
     if (!c.ok) {
@@ -456,7 +521,7 @@ inline std::shared_ptr<const Library> zone_average(const Library& L, const Choic
     Z->params = {{0.0}};
     Z->theta = L.theta;
     Z->phi = L.phi;
-    const size_t bins = c.radius.size();
+    const size_t bins = c.atoms.size();
     Z->data.assign(L.wavelength.size() * L.theta.size() * L.phi.size(), Jones{});
     for (size_t w = 0; w < L.wavelength.size(); ++w)
         for (size_t t = 0; t < L.theta.size(); ++t)
@@ -464,7 +529,7 @@ inline std::shared_ptr<const Library> zone_average(const Library& L, const Choic
                 Jones sum{};
                 for (size_t b = 0; b < bins; ++b) {
                     Jones j;
-                    jones(L, L.wavelength[w], c.radius[b], L.theta[t], L.phi[p], &j);
+                    jones(L, L.wavelength[w], c.atoms[b], L.theta[t], L.phi[p], &j);
                     const cd undo = std::polar(1.0 / double(bins), -2 * kPi * (double(b) + 0.5) / double(bins));
                     for (int k = 0; k < 4; ++k) sum[size_t(k)] += j[size_t(k)] * undo;
                 }
@@ -484,9 +549,9 @@ inline double sampling(double posts_per_zone) {
     return std::sin(u) / u;
 }
 
-// Libraries by file name, loaded once; choices and zone averages by library and design wavelength,
-// made once. A host may call from several threads: the caches are filled under a lock and never
-// changed after; what they hand out is shared and read only.
+// Libraries by file name, loaded once; choices and zone averages by library, design wavelength and
+// channel, made once. A host may call from several threads: the caches are filled under a lock and
+// never changed after; what they hand out is shared and read only.
 class Cache {
 public:
     std::shared_ptr<const Library> library(const std::string& path) {
@@ -495,25 +560,26 @@ public:
         if (!p) p = load(path);
         return p;
     }
-    std::shared_ptr<const Choice> choice(const std::shared_ptr<const Library>& L, double design_nm) {
+    std::shared_ptr<const Choice> choice(const std::shared_ptr<const Library>& L, double design_nm, const Channel& ch = Channel{}) {
         std::lock_guard<std::mutex> lock(m_);
-        auto& p = choices_[{L.get(), design_nm}];
-        if (!p) p = std::make_shared<Choice>(choose(*L, design_nm));
+        auto& p = choices_[{L.get(), design_nm, ch.name}];
+        if (!p) p = std::make_shared<Choice>(choose(*L, design_nm, ch));
         return p;
     }
-    std::shared_ptr<const Library> zones(const std::shared_ptr<const Library>& L, double design_nm) {
-        const auto c = choice(L, design_nm);
+    std::shared_ptr<const Library> zones(const std::shared_ptr<const Library>& L, double design_nm, const Channel& ch = Channel{}) {
+        const auto c = choice(L, design_nm, ch);
         std::lock_guard<std::mutex> lock(m_);
-        auto& p = zones_[{L.get(), design_nm}];
+        auto& p = zones_[{L.get(), design_nm, ch.name}];
         if (!p) p = zone_average(*L, *c);
         return p;
     }
 
 private:
+    using Key = std::tuple<const Library*, double, std::string>;
     std::mutex m_;
     std::map<std::string, std::shared_ptr<const Library>> libs_;
-    std::map<std::pair<const Library*, double>, std::shared_ptr<const Choice>> choices_;
-    std::map<std::pair<const Library*, double>, std::shared_ptr<const Library>> zones_;
+    std::map<Key, std::shared_ptr<const Choice>> choices_;
+    std::map<Key, std::shared_ptr<const Library>> zones_;
 };
 
 }  // namespace ms

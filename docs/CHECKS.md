@@ -653,3 +653,43 @@ the catalog refuses a cross wider than long, a ring whose hole is as large as th
 a square that reaches its neighbors, a negative size and an unknown atom; and the example post
 and supercell libraries, written before meta-atoms, load as round posts (C4v) and supercells
 (C1v). (2026-11-09.)
+
+**The geometric phase** (`atoms`, part 6). TiO₂-like fins (n 2.4) 230 × 100 nm, 700 nm tall, in a
+300 nm square lattice on glass, at angles every 7.5°, normal incidence, 633 nm, orders −4..4. The
+fins are chosen for each circular channel, then each chosen fin is solved directly:
+
+| Channel | Phase against the target | Fin turn over a 2π zone | Conversion | Zone average: design / unconverted / other conversion |
+|---|---|---|---|---|
+| x+iy > x−iy | within 1.9° | +180.0° | 0.758–0.824 | 0.785 / 8 × 10⁻¹⁶ / 0.024 |
+| x−iy > x+iy | within 1.9° | −180.0° | 0.758–0.824 | 0.785 / 8 × 10⁻¹⁶ / 0.024 |
+
+The phase error is the lookup's interpolation in angle; it falls with the step: 5.1° at 15°, 2.6°
+at 7.5°, 1.4° at 5° (24 phases each). The unconverted light averages out exactly: it repeats every
+90° of fin angle (the fin's C2 and the lattice's C4), so over a zone it cancels. The 0.024 left in
+the other conversion does not shrink with finer angles. It is the lattice: a turned fin is not
+exactly the fin turned (its conversion varies by 8% with angle, its phase by up to 3.5° from 2α).
+
+The first version of this check used a 400 nm period and failed by 10°. Scanning the angle showed
+a sharp dip in conversion near 15°, where 7.5° and 22.5° converted well, with both rules and at
+−4..4 and −8..8 orders. The cell was beside a lattice resonance: λ/(nΛ) = 1.08 in the glass, just
+above the point where a diffraction order appears. The 300 nm period (1.45) is smooth in angle.
+
+**Interpolating through zero.** The port check first disagreed in a C2 fin library, by 1.1,
+between azimuths 60° and 120°. There t_sp at the two azimuths are exact opposites, mirror images
+about the fin's axis. Interpolating in magnitude and phase "the shorter way" is undefined for a
+phase difference of exactly π, and C++ and NumPy round the half differently, so they turned
+opposite ways. Both answers were wrong anyway, since the entry is zero at 90° and never reached
+it. Both lookups now interpolate opposite entries linearly through zero. No pair in the example
+post libraries is opposite, so their results are unchanged: the example metalens gives the same
+efficiencies (0.90 at 633 nm, 0.80 at 700 nm, about 0.2 at 532 nm) and spots as before.
+
+**The Python port** (`examples/optiland/check_port.py`) now reads any library and takes more
+libraries on its command line. Against `msquery`, for the example posts and supercells and for
+small libraries of fins (C2, two wavelengths, two widths), hexagonal holes (C6v) and rings (two
+parameters):
+- **Lookups:** agree to 1.1 × 10⁻¹⁵ at 400 random points each, inside and outside the grids,
+  every azimuth.
+- **Choice of atoms:** identical in all 3,600 bins (fins for x+iy > x−iy, the rest for y > y).
+- **Zone average:** agrees to 5 × 10⁻¹⁶.
+
+`check_optiland.py` passes unchanged. (2026-11-09.)

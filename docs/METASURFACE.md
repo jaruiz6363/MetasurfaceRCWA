@@ -8,9 +8,10 @@ libraries (`engine/tools/library`, `engine/tools/supercell`) and the lookup a su
 
 The libraries come from the RCWA solver ([RCWA.md](RCWA.md)), which takes any stack of patterned
 layers. A library can be made of any of seven meta-atoms (posts, holes, rings, squares, crosses,
-fins, ellipses; [The library](#the-library)), and the lookup reads any of them. The choice of
-meta-atoms for a phase, the zone average and the supercells still take round posts, set by their
-radius. [PRIOR_ART.md](PRIOR_ART.md) compares the model with published work.
+fins, ellipses; [The library](#the-library)). The lookup, the choice of atoms for a phase and the
+zone average take any of them, in C++ and in the Python port, and fins can give a geometric
+phase ([Choosing meta-atoms](#choosing-meta-atoms)). The supercells still take round posts.
+[PRIOR_ART.md](PRIOR_ART.md) compares the model with published work.
 
 Why it matters: a phase-only ray trace (a diffractive surface) assumes that all the light goes
 where the phase sends it. A metasurface sends only part of it there, and that part depends on the
@@ -22,9 +23,11 @@ that part into each ray.
 1. Find the intercept on the substrate and the normal.
 2. Evaluate the design phase φ(x, y) at the intercept: in radians, a polynomial in the normalized
    radius ρ = r / R, φ = Σ Aᵢ ρ²ⁱ, a diffractive surface's usual form, diffraction order 1.
-3. Choose the post that realizes φ at the design wavelength λ₀: the radius whose normal-incidence
-   transmission t(r, λ₀) is nearest e^{i(φ + offset)} (nearest in the complex plane, so radii of
-   low transmission are avoided by themselves). This is the layout: the radius at every point.
+3. Choose the meta-atom that realizes φ at the design wavelength λ₀: the one whose amplitude in
+   the design channel at normal incidence, a(q, λ₀), is nearest e^{i(φ + offset)} (nearest in the
+   complex plane, so atoms of low transmission are avoided by themselves). For round posts q is
+   the radius and the channel is y in, y out. This is the layout: the atom at every point
+   ([Choosing meta-atoms](#choosing-meta-atoms)).
 4. Deflect the ray by the grating equation with ∇φ, and add φ λ / 2π to its path, as a diffractive
    surface does. The zones are fixed in the glass, so the deflection scales with the traced
    wavelength.
@@ -227,18 +230,71 @@ orders would not keep them, and the fold would then be off by the truncation err
 smaller.
 
 The lookup interpolates linearly in each parameter, θ and azimuth and between the library's
-wavelengths, in the magnitude and phase of each entry. It needs the design wavelength in the
-library, with θ = 0. A ray steeper than the library's largest θ, or a parameter outside its grid,
-gets no value: a surface should vignette that ray rather than invent one.
+wavelengths, in the magnitude and phase of each entry. Where two neighboring entries are exact
+opposites (b = −a), it interpolates straight through zero instead. A symmetry sets that sign: in a
+fin library, t_sp at azimuths mirrored about the fin's axis, which is zero halfway between. There
+the phase has no shorter way round, and the entry really does pass through zero. The lookup needs
+the design wavelength in the library, with θ = 0. A ray steeper than the library's largest θ, or a
+parameter outside its grid, gets no value: a surface should vignette that ray rather than invent
+one.
+
+## Choosing meta-atoms
+
+**The design channel.** A post's phase is plain: light polarized along y comes out along y,
+delayed. An atom that changes polarization has a phase only for a stated polarization in and out,
+so the choice takes a channel, `in>out`. Each polarization is `x`, `y`, `x+iy` or `x-iy`, the
+field along the lattice's x and y in exp(−iωt), normalized; `x+iy` turns from x towards y in time.
+The channel's amplitude is out^H J in, with J the Jones matrix at normal incidence in x and y.
+
+| Channel | For |
+|---|---|
+| `y>y` (the default), `x>x` | Atoms that keep a linear polarization: posts, holes, rings, squares |
+| `x+iy>x-iy`, `x-iy>x+iy` | The geometric (Pancharatnam–Berry) phase of turned fins or ellipses: circular in, the opposite circular out |
+
+**The choice.** For each of 3,600 target phases ψ, the choice takes the atom whose channel
+amplitude at the design wavelength, scaled so that its square is the power transmitted, is nearest
+e^{iψ} in the complex plane. That means nearest in phase and transmission together. It searches
+every combination of the parameters on a grid finer than the library's: 20 steps to each interval
+for one parameter, 8 for more. For a fin library in a circular channel, the search finds the fin
+angle that gives the phase, and among several widths the one that converts best.
+
+**The geometric phase.** A fin turned by α gives circularly polarized light of the opposite hand a
+phase of 2α. In a fin library the choice finds this by itself: the chosen fin turns by exactly
+±180° over a 2π zone, the sign set by the hand. The zone average then needs nothing special. It is
+the whole Jones matrix of the order, and for fins it keeps only the converted light. The light of
+the other hand goes to order −1 and the unconverted light to order 0. So for unpolarized light the
+design order carries a little under half the power, as it physically does.
+
+The lattice matters even here: in a square lattice, a turned fin is not exactly the same fin
+turned. For TiO₂ fins 230 × 100 nm and 700 nm tall in a 300 nm lattice at 633 nm, the conversion
+varies by 8% with the angle, and the phase departs from 2α by up to 3.5°. The library holds this,
+so the choice accounts for it. It also leaves 0.024 of amplitude in the other conversion in the
+zone average, where an ideal fin would leave none.
+
+**How fine the angles must be.** The lookup interpolates between stored angles, so a chosen fin
+misses its target phase by up to 5° with angles every 15°, 2.6° every 7.5° and 1.4° every 5°
+(check 12). A fin's entries change with twice its angle, which magnitude-and-phase interpolation
+follows only roughly. Interpolating in a frame turning with the fin would allow coarser steps; that
+is a next step.
+
+**Two other cautions:**
+- **Coarse parameter grids.** The choice interpolates between atoms too. Two widths 20 nm apart
+  whose phases differ by 35° give poor atoms in between.
+- **Resonances.** Near a lattice resonance an atom's response changes fast with any parameter. One
+  example is a period just under λ / n of the substrate: a 400 nm period on glass at 633 nm, where
+  λ/(nΛ) = 1.08. There no practical grid is fine enough, and the orders converge slowly. Keep the
+  period well under λ / n, as the 300 nm examples do (λ/(nΛ) = 1.45).
+
+In Optiland the surface takes the channel as `channel=` (`examples/optiland`); `msquery` takes it
+as a last argument to `choice` and `zone`.
 
 ## Limits and next steps
 
-- **Choosing meta-atoms for a phase.** The choice of atoms for a target phase and the zone average
-  take libraries of one parameter: round posts, or any atom set by one size, such as holes or
-  squares. The supercells build round posts only. Fins turned for a geometric phase, and atoms of
-  two parameters chosen for two phases at once, need a choice of their own. The lookup already
-  answers for any library; the Python port in `examples/optiland` reads libraries whose one
-  parameter is a radius (posts, holes) so far.
+- **Supercells** are built of round posts only, so a library of other atoms uses the zone
+  average, with or without the sampling factor.
+- **Choosing atoms of two phases at once**, such as an ellipse or a fin giving different phases
+  for x and y, needs a choice that matches two channels together.
+- **Interpolating fin angles in a turning frame** (above).
 - **Light outside the design order** is dropped rather than traced, and coupling between
   neighboring zones is ignored. A full-wave check of a finished lens against the ray trace remains
   the real test.

@@ -1,15 +1,18 @@
-"""A metasurface post library and the choice of posts for a target phase: a port of
+"""A metasurface library of any meta-atom and the choice of atoms for a target phase: a port of
 engine/include/metasurface/metasurface.hpp to NumPy, vectorized over rays. docs/METASURFACE.md
 gives the model; the C++ header's comments the details, which this follows line by line so that
 engine/tools/msquery can check it value by value (check_port.py).
 
 Lengths in nm, angles in degrees. A Jones matrix is the last axis of 4: t_ss, t_sp, t_ps, t_pp
 (first index out, second in), in the engine's s (z x k; y at theta = 0) and p (k x s), or for a
-supercell library in the basis fixed to the grating (Library.supercell).
+supercell library in the basis fixed to the grating (Library.supercell). An atom's parameters
+are a last axis of one per parameter, in the library's order (Library.names); a library of one
+parameter also takes them without that axis.
 """
 
 from __future__ import annotations
 
+import itertools
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -22,21 +25,41 @@ _TOL = 1e-9
 @dataclass
 class Library:
     hexagonal: bool = False
-    # A supercell library (engine/tools/supercell): the design order of a zone of N posts. Its
-    # "radius" is 1 / N, its phi the azimuth from the zone's grating vector, folded by the one
-    # mirror y -> -y into 0..180. load() puts its Jones matrices in a basis fixed to the grating:
-    # in, e1 = the grating's y made normal to the incident ray and e2 = k x e1; out, f1 and f2 the
-    # same for the order's direction.
+    # A supercell library (engine/tools/supercell): the design order of a zone of N posts. Its one
+    # parameter is 1 / N, its phi the azimuth from the zone's grating vector, folded by the one
+    # mirror y -> -y (C1v) into 0..180. load() puts its Jones matrices in a basis fixed to the
+    # grating: in, e1 = the grating's y made normal to the incident ray and e2 = k x e1; out, f1
+    # and f2 the same for the order's direction.
     supercell: bool = False
+    atom: str = "post"                      # the meta-atom (atoms.hpp), or "supercell"
+    names: list = field(default_factory=list)  # its parameters, as the columns name them
+    # The symmetry its cells share: unchanged by turns of 360 / turns degrees and, if mirror, by
+    # the mirror y -> -y (Cn or Cnv).
+    turns: int = 4
+    mirror: bool = True
     period: float = 0.0
     height: float = 0.0
     n_incident: np.ndarray = field(default_factory=lambda: np.zeros(0))  # per wavelength
     n_exit: np.ndarray = field(default_factory=lambda: np.zeros(0))
-    wavelength: np.ndarray = field(default_factory=lambda: np.zeros(0))  # the grid, ascending
-    radius: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    wavelength: np.ndarray = field(default_factory=lambda: np.zeros(0))  # the grids, ascending
+    params: list = field(default_factory=list)  # a grid per parameter
     theta: np.ndarray = field(default_factory=lambda: np.zeros(0))
     phi: np.ndarray = field(default_factory=lambda: np.zeros(0))
-    data: np.ndarray = field(default_factory=lambda: np.zeros((0, 0, 0, 0, 4), complex))  # [w, r, t, p, 4]
+    data: np.ndarray = field(default_factory=lambda: np.zeros((0, 0, 0, 0, 4), complex))  # [w, *params, t, p, 4]
+
+    @property
+    def radius(self) -> np.ndarray:
+        """The grid of a library of one parameter (a post's radius; a supercell's 1 / N)."""
+        return self.params[0]
+
+    @property
+    def symmetry(self) -> str:
+        return f"C{self.turns}{'v' if self.mirror else ''}"
+
+
+def azimuth_range(L: Library) -> float:
+    """The azimuths a library of this symmetry covers: 0 to this many degrees."""
+    return (180.0 if L.mirror else 360.0) / L.turns
 
 
 def _number(s: str) -> float:
@@ -69,13 +92,16 @@ def _bracket(g: np.ndarray, x: np.ndarray):
 
 
 def blend(a: np.ndarray, b: np.ndarray, f) -> np.ndarray:
-    """Between a and b, weight f of b: magnitude and phase each linearly, the phase the shorter way."""
+    """Between a and b, weight f of b: magnitude and phase each linearly, the phase the shorter way.
+    Where one is zero, or they are opposite (b = -a, a sign the symmetry sets), linearly through
+    zero. Halves round away from zero, as std::round does."""
     f = np.asarray(f, dtype=float)
     ma, mb = np.abs(a), np.abs(b)
     d = np.angle(b) - np.angle(a)
-    d -= 2 * np.pi * np.round(d / (2 * np.pi))
+    u = d / (2 * np.pi)
+    d -= 2 * np.pi * np.where(np.abs(u - np.trunc(u)) == 0.5, np.trunc(u) + np.sign(u), np.round(u))
     polar = (ma + f * (mb - ma)) * np.exp(1j * (np.angle(a) + f * d))
-    out = np.where((ma == 0) | (mb == 0), a + f * (b - a), polar)
+    out = np.where((ma == 0) | (mb == 0) | (np.abs(a + b) <= 1e-12 * (ma + mb)), a + f * (b - a), polar)
     out = np.where(f == 0, a, out)
     return np.where(f == 1, b, out)
 
@@ -101,15 +127,16 @@ def _to_grating_basis(L: Library) -> None:
     """The Jones matrices from the engine's s and p (and the order's) into the grating-fixed basis.
     Rows whose order is evanescent stay as they are (zero)."""
     deg = np.pi / 180
+    inverse_n = L.params[0]
     for w in range(L.wavelength.size):
         ni, ne = L.n_incident[w], L.n_exit[w]
-        for r in range(L.radius.size):
+        for r in range(inverse_n.size):
             for t in range(L.theta.size):
                 th = L.theta[t] * deg
                 for p in range(L.phi.size):
                     ph = L.phi[p] * deg
                     k = np.array([np.sin(th) * np.cos(ph), np.sin(th) * np.sin(ph), np.cos(th)])
-                    tx = (ni * k[0] + L.wavelength[w] * L.radius[r] / L.period) / ne
+                    tx = (ni * k[0] + L.wavelength[w] * inverse_n[r] / L.period) / ne
                     ty = ni * k[1] / ne
                     if tx * tx + ty * ty >= 1:
                         continue
@@ -144,6 +171,12 @@ def _fill_phi(L: Library, seen: np.ndarray) -> None:
             data[base, p] = blend(data[base, a], data[base, b], f)
 
 
+def _parse_symmetry(text: str):
+    """(turns, mirror) from Cn or Cnv, or None."""
+    m = re.fullmatch(r"C([1-9])(v?)", text)
+    return (int(m.group(1)), m.group(2) == "v") if m else None
+
+
 def load(path: str) -> Library:
     """Reads a library (engine/tools/library in angle mode, or engine/tools/supercell)."""
     lib = Library()
@@ -161,28 +194,48 @@ def load(path: str) -> Library:
                     keys[k.lstrip(" ")] = v
                 continue
             if not columns:
+                # wavelength, the parameters, theta, phi, ...; a supercell library: posts, wavelength, theta, phi, ...
                 lib.supercell = line.startswith("posts,wavelength,theta,phi,")
-                if not lib.supercell and not line.startswith("wavelength,radius,theta,phi,"):
+                angles = line.find(",theta,phi,")
+                if lib.supercell:
+                    lib.names = ["1/N"]
+                elif line.startswith("wavelength,") and angles > 10:
+                    lib.names = line[11:angles].split(",")
+                else:
                     raise ValueError(f"not a library in angle mode or of supercells: {path}")
                 columns = True
                 continue
             v = _numbers(line)
-            if v.size != 14:
-                raise ValueError(f"a row without 14 numbers: {line}")
-            j = v[6::2] + 1j * v[7::2]
-            rows.append(((v[1], 1.0 / v[0], v[2], v[3]) if lib.supercell else tuple(v[:4]), j))
+            P = len(lib.names)
+            if v.size != P + 13:
+                raise ValueError(f"a row without {P + 13} numbers: {line}")
+            j = v[P + 5::2] + 1j * v[P + 6::2]
+            rows.append(((v[1], 1.0 / v[0], v[2], v[3]) if lib.supercell else tuple(v[:P + 3]), j))
+    if not columns:
+        raise ValueError(f"{path}: no column names")
     for k in ("lattice", "period", "height", "incident", "exit"):
         if k not in keys:
             raise ValueError(f"{path}: the header has no {k}")
     lib.hexagonal = keys["lattice"] == "hexagonal"
     lib.period = _number(keys["period"])
     lib.height = _number(keys["height"])
-    grids = [[], [], [], []]
+    lib.atom = "supercell" if lib.supercell else keys.get("atom", "post")
+    if "symmetry" in keys:
+        sym = _parse_symmetry(keys["symmetry"])
+        if sym is None:
+            raise ValueError(f"{path}: symmetry is Cn or Cnv: {keys['symmetry']}")
+        lib.turns, lib.mirror = sym
+    else:
+        lib.turns, lib.mirror = (1, True) if lib.supercell else (6, True) if lib.hexagonal else (4, True)
+    if not lib.supercell and (6 if lib.hexagonal else 4) % lib.turns != 0:
+        raise ValueError(f"{path}: a {keys['lattice']} lattice cannot have the symmetry {keys.get('symmetry')}")
+    grids = [[] for _ in range(len(lib.names) + 3)]
     for key, _ in rows:
         for g, x in zip(grids, key):
             if not any(abs(e - x) <= _TOL * (1 + abs(x)) for e in g):
                 g.append(x)
-    lib.wavelength, lib.radius, lib.theta, lib.phi = (np.array(sorted(g)) for g in grids)
+    grids = [np.array(sorted(g)) for g in grids]
+    lib.wavelength, lib.params, lib.theta, lib.phi = grids[0], grids[1:-2], grids[-2], grids[-1]
     W = lib.wavelength.size
     lib.n_incident, lib.n_exit = _numbers(keys["incident"]), _numbers(keys["exit"])
     if lib.n_incident.size == 1:
@@ -191,14 +244,14 @@ def load(path: str) -> Library:
         lib.n_exit = np.full(W, lib.n_exit[0])
     if lib.n_incident.size != W or lib.n_exit.size != W:
         raise ValueError(f"{path}: the media's indices do not match the wavelengths")
-    shape = (W, lib.radius.size, lib.theta.size, lib.phi.size)
+    shape = tuple(g.size for g in grids)
     n = int(np.prod(shape))
     if len(rows) > n or (not lib.supercell and len(rows) != n):
-        raise ValueError(f"{path}: the rows are not a complete grid of wavelength, radius, theta and phi")
+        raise ValueError(f"{path}: the rows are not a complete grid of wavelength, the parameters, theta and phi")
     lib.data = np.zeros(shape + (4,), complex)
     seen = np.zeros(shape, bool)
-    for (w, r, t, p), j in rows:
-        at = (_find(lib.wavelength, w), _find(lib.radius, r), _find(lib.theta, t), _find(lib.phi, p))
+    for key, j in rows:
+        at = tuple(_find(g, x) for g, x in zip(grids, key))
         if seen[at]:
             raise ValueError(f"{path}: a row appears twice")
         seen[at] = True
@@ -206,49 +259,60 @@ def load(path: str) -> Library:
     if lib.supercell:
         _to_grating_basis(lib)
         _fill_phi(lib, seen)
-    fold = 180 if lib.supercell else 30 if lib.hexagonal else 45
+    fold = azimuth_range(lib)
     if lib.theta[0] != 0:
         raise ValueError(f"{path}: the library needs theta = 0")
     if lib.phi.size > 1 and (lib.phi[0] > 1e-9 or lib.phi[-1] < fold - 1e-9):
-        raise ValueError(f"{path}: phi must run from 0 to {fold} degrees for this lattice")
+        raise ValueError(f"{path}: phi must run from 0 to {int(fold)} degrees for the symmetry {lib.symmetry}")
     return lib
 
 
-def jones(L: Library, w, r, theta, phi):
-    """The Jones matrix of the post of radius r (nm) at wavelength w (nm), for incidence at theta
-    from the normal (degrees, in the incident medium) in the plane at azimuth phi from the
-    lattice's x axis. Broadcasts its arguments; returns (J [..., 4], ok), ok False where w, r or
-    theta is outside the library (J zero there)."""
-    w, r, theta, phi = np.broadcast_arrays(*(np.asarray(a, dtype=float) for a in (w, r, theta, phi)))
+def _atoms(L: Library, q) -> list:
+    """The parameters q as one array per parameter (a library of one parameter takes them bare)."""
+    q = np.asarray(q, dtype=float)
+    P = len(L.params)
+    if P == 1 and (q.ndim == 0 or q.shape[-1] != 1):
+        q = q[..., None]
+    if q.shape[-1] != P:
+        raise ValueError(f"the library's atom takes {P} parameters ({', '.join(L.names)})")
+    return [q[..., k] for k in range(P)]
+
+
+def jones(L: Library, w, q, theta, phi):
+    """The Jones matrix of the meta-atom with parameters q at wavelength w (nm), for incidence at
+    theta from the normal (degrees, in the incident medium) in the plane at azimuth phi from the
+    lattice's x axis. Broadcasts its arguments; returns (J [..., 4], ok), ok False where w, a
+    parameter or theta is outside the library (J zero there)."""
+    qs = _atoms(L, q)
+    w, *qs, theta, phi = np.broadcast_arrays(*(np.asarray(a, dtype=float) for a in (w, *qs, theta, phi)))
     # Fold the azimuth: turns, then a mirror.
-    turn = 360.0 if L.supercell else 60.0 if L.hexagonal else 90.0
+    turn = 360.0 / L.turns
     a = np.fmod(phi, turn)
     a = np.where(a < 0, a + turn, a)
-    mirrored = a > turn / 2
+    mirrored = (a > turn / 2) & L.mirror
     a = np.where(mirrored, turn - a, a)
     if L.phi.size == 1:
         a = np.full_like(a, L.phi[0])  # a library at one azimuth: taken as it is
-    iw, fw, okw = _bracket(L.wavelength, w)
-    ir, fr, okr = _bracket(L.radius, r)
-    it, ft, okt = _bracket(L.theta, theta)
-    ip, fp, okp = _bracket(L.phi, a)
-    ok = okw & okr & okt & okp
-    w1, r1 = np.minimum(iw + 1, L.wavelength.size - 1), np.minimum(ir + 1, L.radius.size - 1)
-    t1, p1 = np.minimum(it + 1, L.theta.size - 1), np.minimum(ip + 1, L.phi.size - 1)
-    e = (...,) + (None,)
+    # The grids from the outermost: wavelength, the parameters, theta, phi.
+    grids = [L.wavelength, *L.params, L.theta, L.phi]
+    lo, hi, f = [], [], []
+    ok = np.ones(w.shape, bool)
+    for g, x in zip(grids, [w, *qs, theta, a]):
+        i, fi, oki = _bracket(g, x)
+        lo.append(i)
+        hi.append(np.minimum(i + 1, g.size - 1))
+        f.append(fi[..., None])
+        ok &= oki
 
-    def in_phi(w_, r_, t_):
-        return blend(L.data[w_, r_, t_, ip], L.data[w_, r_, t_, p1], fp[e])
+    # Blended from the innermost grid out: phi, theta, the last parameter, ..., wavelength.
+    def at(d, index):
+        if d == len(grids):
+            return L.data[tuple(index)]
+        return blend(at(d + 1, index + [lo[d]]), at(d + 1, index + [hi[d]]), f[d])
 
-    def in_theta(w_, r_):
-        return blend(in_phi(w_, r_, it), in_phi(w_, r_, t1), ft[e])
-
-    def in_radius(w_):
-        return blend(in_theta(w_, ir), in_theta(w_, r1), fr[e])
-
-    j = blend(in_radius(iw), in_radius(w1), fw[e])
-    j = np.where(mirrored[e], j * np.array([1, -1, -1, 1]), j)
-    return np.where(ok[e], j, 0), ok
+    j = at(0, [])
+    j = np.where(mirrored[..., None], j * np.array([1, -1, -1, 1]), j)
+    return np.where(ok[..., None], j, 0), ok
 
 
 def media(L: Library, w):
@@ -263,45 +327,89 @@ def media(L: Library, w):
             L.n_exit[i] + f * (L.n_exit[j] - L.n_exit[i]))
 
 
-def choose(L: Library, design_nm: float, bins: int = 3600) -> np.ndarray:
-    """THE CHOICE OF POSTS. For each of `bins` target phases psi, the post whose normal-incidence
-    transmission at the design wavelength, scaled so its square is the power transmitted
-    (t sqrt(n_exit / n_incident)), is nearest e^{i psi}; on a radius grid 20 times finer than the
-    library's. Returns the radius per bin."""
+_POLARIZATIONS = {"x": (1.0, 0.0), "y": (0.0, 1.0), "x+iy": (np.sqrt(0.5), 1j * np.sqrt(0.5)),
+                  "x-iy": (np.sqrt(0.5), -1j * np.sqrt(0.5))}
+
+
+def parse_channel(text: str):
+    """THE DESIGN CHANNEL, "in>out", each x, y, x+iy or x-iy ("y" is "y>y"): the polarization the
+    target phase is meant for, in and out, at normal incidence (metasurface.hpp, Channel).
+    Returns (in, out, name)."""
+    a, _, b = text.partition(">")
+    b = b or a
+    if a not in _POLARIZATIONS or b not in _POLARIZATIONS:
+        raise ValueError(f"not a channel: {text!r} (in>out, each x, y, x+iy or x-iy)")
+    return _POLARIZATIONS[a], _POLARIZATIONS[b], f"{a}>{b}"
+
+
+def channel_amplitude(j: np.ndarray, channel) -> np.ndarray:
+    """The channel's amplitude out^H J in, J in x and y: at normal incidence the engine's s is y
+    and its p is -x, so J_xx = t_pp, J_xy = -t_ps, J_yx = -t_sp, J_yy = t_ss."""
+    cin, cout = channel[0], channel[1]
+    J = ((j[..., 3], -j[..., 2]), (-j[..., 1], j[..., 0]))
+    a = 0
+    for o in range(2):
+        for i in range(2):
+            a = a + np.conj(cout[o]) * J[o][i] * cin[i]
+    return a
+
+
+def choose(L: Library, design_nm: float, channel: str = "y>y", bins: int = 3600) -> np.ndarray:
+    """THE CHOICE OF META-ATOMS. For each of `bins` target phases psi, the atom whose amplitude in
+    the design channel at normal incidence and the design wavelength, scaled so its square is the
+    power transmitted (a sqrt(n_exit / n_incident)), is nearest e^{i psi}; searching every
+    combination of the parameters on a grid finer than the library's (20 steps to an interval for
+    one parameter, 8 for more). Returns the atom's parameters per bin, [bins, parameters]."""
+    if L.supercell or not L.params:
+        raise ValueError("no choice of atoms from a supercell library")
+    ch = parse_channel(channel)
     ni, ne = media(L, design_nm)
-    rs = []
-    for i in range(L.radius.size):
-        last = i + 1 == L.radius.size
-        sub = 1 if last else 20
-        for k in range(sub):
-            rs.append(L.radius[i] + (0.0 if last else (L.radius[i + 1] - L.radius[i]) * k / sub))
-    rs = np.array(rs)
-    j, ok = jones(L, design_nm, rs, 0.0, 0.0)
+    sub = 20 if len(L.params) == 1 else 8
+    fine = []
+    for g in L.params:
+        f = []
+        for i in range(g.size):
+            last = i + 1 == g.size
+            for k in range(1 if last else sub):
+                f.append(g[i] + (0.0 if last else (g[i + 1] - g[i]) * k / sub))
+        fine.append(f)
+    qs = np.array(list(itertools.product(*fine)))   # every combination, the last parameter fastest
+    j, ok = jones(L, design_nm, qs, 0.0, 0.0)
     if not ok.all():
         raise ValueError("the design wavelength is not in the library")
-    ts = j[:, 0] * np.sqrt(ne / ni)
+    ts = channel_amplitude(j, ch) * np.sqrt(ne / ni)
     target = np.exp(2j * np.pi * (np.arange(bins) + 0.5) / bins)
-    return rs[np.argmin(np.abs(ts[None, :] - target[:, None]) ** 2, axis=1)]
+    best = np.empty(bins, int)
+    for start in range(0, bins, 64):   # in blocks, to keep [bins, atoms] small
+        t = target[start:start + 64, None]
+        best[start:start + 64] = np.argmin(np.abs(ts[None, :] - t) ** 2, axis=1)
+    return qs[best]
 
 
-def post_for(choice: np.ndarray, psi) -> np.ndarray:
-    """The radius of the post for target phase psi (radians)."""
-    bins = choice.size
+def atom_for(choice: np.ndarray, psi) -> np.ndarray:
+    """The atom chosen for target phase psi (radians): its parameters, [..., parameters]."""
+    bins = choice.shape[0]
     u = np.fmod(np.asarray(psi, dtype=float) / (2 * np.pi), 1.0)
     u = np.where(u < 0, u + 1, u)
     return choice[np.minimum(bins - 1, (u * bins).astype(int))]
 
 
+def post_for(choice: np.ndarray, psi) -> np.ndarray:
+    """A library of one parameter: the post radius (or the one size) for psi."""
+    return atom_for(choice, psi)[..., 0]
+
+
 def zone_average(L: Library, choice: np.ndarray) -> Library:
-    """THE ZONE AVERAGE: the design order of a 2 pi zone of the chosen posts,
-    c_1 = (1 / 2 pi) integral over psi of J(post(psi)) e^{-i psi}, at each of the library's
-    wavelengths, thetas and phis. Returned as a library of one radius, 0, so jones() interpolates
-    and folds it as it does the posts."""
-    bins = choice.size
+    """THE ZONE AVERAGE: the design order of a 2 pi zone of the chosen atoms,
+    c_1 = (1 / 2 pi) integral over psi of J(atom(psi)) e^{-i psi}, at each of the library's
+    wavelengths, thetas and phis; the whole Jones matrix of the order, whatever the channel.
+    Returned as a library of one parameter, 0, so jones() interpolates and folds it as it does the
+    atoms."""
+    bins = choice.shape[0]
     undo = np.exp(-2j * np.pi * (np.arange(bins) + 0.5) / bins) / bins
-    Z = Library(hexagonal=L.hexagonal, period=L.period, height=L.height, n_incident=L.n_incident,
-                n_exit=L.n_exit, wavelength=L.wavelength, radius=np.array([0.0]), theta=L.theta,
-                phi=L.phi)
+    Z = Library(hexagonal=L.hexagonal, atom=L.atom, names=L.names, turns=L.turns, mirror=L.mirror,
+                period=L.period, height=L.height, n_incident=L.n_incident, n_exit=L.n_exit,
+                wavelength=L.wavelength, params=[np.array([0.0])], theta=L.theta, phi=L.phi)
     Z.data = np.zeros((L.wavelength.size, 1, L.theta.size, L.phi.size, 4), complex)
     for w in range(L.wavelength.size):
         for t in range(L.theta.size):
@@ -321,17 +429,18 @@ def sampling(posts_per_zone) -> np.ndarray:
     return np.where(n > 1, s, 0.0)
 
 
-# Libraries by file name, loaded once; choices and zone averages by library and design wavelength.
+# Libraries by file name, loaded once; choices and zone averages by library, design wavelength and
+# channel.
 @lru_cache(maxsize=None)
 def cached_library(path: str) -> Library:
     return load(path)
 
 
 @lru_cache(maxsize=None)
-def cached_choice(path: str, design_nm: float) -> np.ndarray:
-    return choose(cached_library(path), design_nm)
+def cached_choice(path: str, design_nm: float, channel: str = "y>y") -> np.ndarray:
+    return choose(cached_library(path), design_nm, channel)
 
 
 @lru_cache(maxsize=None)
-def cached_zones(path: str, design_nm: float) -> Library:
-    return zone_average(cached_library(path), cached_choice(path, design_nm))
+def cached_zones(path: str, design_nm: float, channel: str = "y>y") -> Library:
+    return zone_average(cached_library(path), cached_choice(path, design_nm, channel))

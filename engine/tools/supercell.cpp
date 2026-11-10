@@ -122,6 +122,7 @@ int main(int argc, char** argv) {
         if (!lib->error.empty()) throw std::runtime_error(lib->error);
         if (lib->hexagonal) throw std::invalid_argument("supercells are made for a square lattice only");
         auto keys = header(arg["library"]);
+        if (lib->atom != "post") throw std::invalid_argument("supercells are built of round posts so far, not " + lib->atom);
         for (const char* k : {"post", "surround", "from"})
             if (!keys.count(k)) throw std::invalid_argument(std::string("the library's header has no ") + k);
         const size_t W = lib->wavelength.size();

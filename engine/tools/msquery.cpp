@@ -2,25 +2,36 @@
 // standard input, so that a port of it to another language (examples/optiland) can be checked
 // value by value. Each line is a query, each answer one line of numbers (%.17g):
 //
-//   jones <library> <wavelength> <radius> <theta> <phi>   t_ss t_sp t_ps t_pp (re im each), or "none"
-//   zone <library> <design> <wavelength> <theta> <phi>    the zone average's Jones matrix, or "none"
-//   choice <library> <design>                             the post radius of every phase bin
-//   media <library> <wavelength>                          n_incident n_exit
+//   jones <library> <wavelength> <q> <theta> <phi>              t_ss t_sp t_ps t_pp (re im each), or "none"
+//   zone <library> <design> <wavelength> <theta> <phi> [channel] the zone average's Jones matrix, or "none"
+//   choice <library> <design> [channel]                         the atom of every phase bin, its parameters in turn
+//   media <library> <wavelength>                                n_incident n_exit
 //
-// Lengths in nm, angles in degrees; a library's path may not hold spaces. For a supercell library
-// "radius" is 1 / N, and the Jones matrix is in the grating-fixed basis load() puts it in.
+// q is the atom's parameters, comma separated (a post's radius alone). The channel is as
+// metasurface.hpp's parse_channel reads it, y>y by default. Lengths in nm, angles in degrees; a
+// library's path may not hold spaces. For a supercell library q is 1 / N, and the Jones matrix is
+// in the grating-fixed basis load() puts it in.
 #include "metasurface/metasurface.hpp"
 
 #include <cstdio>
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace {
 
 void print_jones(const ms::Jones& j) {
     for (size_t k = 0; k < 4; ++k) std::printf("%s%.17g %.17g", k ? " " : "", j[k].real(), j[k].imag());
     std::printf("\n");
+}
+
+std::vector<double> parameters(const std::string& s) {
+    std::vector<double> q;
+    std::stringstream in(s);
+    std::string item;
+    while (std::getline(in, item, ',')) q.push_back(std::stod(item));
+    return q;
 }
 
 }  // namespace
@@ -37,24 +48,42 @@ int main() {
             std::fprintf(stderr, "%s\n", lib->error.c_str());
             return 1;
         }
+        const auto channel = [&](ms::Channel* ch) {
+            std::string name;
+            if ((in >> name) && !ms::parse_channel(name, ch)) {
+                std::fprintf(stderr, "not a channel: %s\n", name.c_str());
+                return false;
+            }
+            return true;
+        };
         if (what == "jones") {
-            double w, r, t, p;
-            in >> w >> r >> t >> p;
+            double w, t, p;
+            std::string q;
+            in >> w >> q >> t >> p;
             ms::Jones j;
-            if (ms::jones(*lib, w, r, t, p, &j)) print_jones(j);
+            if (ms::jones(*lib, w, parameters(q), t, p, &j)) print_jones(j);
             else std::printf("none\n");
         } else if (what == "zone") {
             double design, w, t, p;
             in >> design >> w >> t >> p;
-            const auto zones = cache.zones(lib, design);
+            ms::Channel ch;
+            if (!channel(&ch)) return 1;
+            const auto zones = cache.zones(lib, design, ch);
             ms::Jones j;
             if (zones->error.empty() && ms::jones(*zones, w, 0.0, t, p, &j)) print_jones(j);
             else std::printf("none\n");
         } else if (what == "choice") {
             double design;
             in >> design;
-            const auto c = cache.choice(lib, design);
-            for (size_t b = 0; b < c->radius.size(); ++b) std::printf("%s%.17g", b ? " " : "", c->radius[b]);
+            ms::Channel ch;
+            if (!channel(&ch)) return 1;
+            const auto c = cache.choice(lib, design, ch);
+            bool first = true;
+            for (const auto& q : c->atoms)
+                for (double x : q) {
+                    std::printf("%s%.17g", first ? "" : " ", x);
+                    first = false;
+                }
             std::printf("\n");
         } else if (what == "media") {
             double w, ni, ne;

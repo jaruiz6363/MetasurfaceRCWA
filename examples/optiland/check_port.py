@@ -1,8 +1,12 @@
 """Checks ms_library.py against metasurface.hpp, value by value, through engine/tools/msquery:
-random lookups in the post and supercell libraries (inside and outside their grids, every
-azimuth, so the folds and mirrors), the media, the choice of posts and the zone average.
+random lookups in each library (inside and outside its grids, every azimuth, so the folds and
+mirrors), the media, the choice of atoms and the zone average.
 
-    python check_port.py [path to msquery]   # default: engine/build/Release/msquery(.exe)
+    python check_port.py [path to msquery] [more libraries .csv ...]
+
+The default msquery is engine/build/Release/msquery(.exe); the example post and supercell
+libraries are always checked. A fin or ellipse library is chosen for the geometric phase
+(x+iy>x-iy), any other for y>y.
 """
 
 from __future__ import annotations
@@ -36,7 +40,13 @@ def as_jones(line: str):
 
 def main() -> int:
     exe = "msquery.exe" if os.name == "nt" else "msquery"
-    tool = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "engine", "build", "Release", exe)
+    tool = os.path.join(ROOT, "engine", "build", "Release", exe)
+    libraries = [POSTS, SUPERCELLS]
+    for a in sys.argv[1:]:
+        if a.endswith(".csv"):
+            libraries.append(os.path.abspath(a))
+        else:
+            tool = a
     rng = np.random.default_rng(1)
     failures = 0
 
@@ -46,42 +56,53 @@ def main() -> int:
         failures += not ok
         print(f"{'ok  ' if ok else 'FAIL'} {name}: worst difference {worst:.2e} (tolerance {tol:.0e})")
 
-    for path, radii in ((POSTS, (20.0, 140.0)), (SUPERCELLS, (1 / 9, 1 / 2.5))):
+    def compare(want, got, ok):
+        same_ok = all((want[i] is not None) == bool(ok[i]) for i in range(len(want)))
+        worst = max((np.max(np.abs(got[i] - want[i])) for i in range(len(want)) if want[i] is not None), default=0.0)
+        return worst if same_ok else np.inf
+
+    for path in libraries:
         L = ms.load(path)
+        name = os.path.basename(path)
         n = 400
-        w = rng.choice(np.concatenate([L.wavelength, rng.uniform(520, 710, 6)]), n)
-        r = rng.uniform(*radii, n)
+        w = rng.choice(np.concatenate([L.wavelength, rng.uniform(L.wavelength[0] - 10, L.wavelength[-1] + 10, 6)]), n)
+        # Each parameter mostly inside its grid, now and then a little outside; one of a single value
+        # at that value.
+        q = np.stack([np.full(n, g[0]) if g.size == 1 else rng.uniform(g[0] - 0.02 * (g[-1] - g[0]), g[-1] + 0.02 * (g[-1] - g[0]), n)
+                      for g in L.params], axis=1)
+        if L.supercell:
+            q = rng.uniform(1 / 9, 1 / 2.5, (n, 1))
         t = rng.uniform(0, L.theta[-1] + 3, n)
         p = rng.uniform(-400, 400, n)
-        lines = [f"jones {path} {w[i]:.17g} {r[i]:.17g} {t[i]:.17g} {p[i]:.17g}" for i in range(n)]
+        lines = [f"jones {path} {w[i]:.17g} {','.join(f'{x:.17g}' for x in q[i])} {t[i]:.17g} {p[i]:.17g}" for i in range(n)]
         want = [as_jones(s) for s in query(tool, lines)]
-        got, ok = ms.jones(L, w, r, t, p)
-        same_ok = all((want[i] is not None) == bool(ok[i]) for i in range(n))
-        worst = max((np.max(np.abs(got[i] - want[i])) for i in range(n) if want[i] is not None), default=0.0)
-        name = os.path.basename(path)
-        check(f"{name}: jones, {int(ok.sum())} of {n} inside the library", worst if same_ok else np.inf, 1e-12)
+        got, ok = ms.jones(L, w, q, t, p)
+        check(f"{name} ({L.atom}, {L.symmetry}): jones, {int(ok.sum())} of {n} inside the library", compare(want, got, ok), 1e-12)
+        if L.supercell or DESIGN not in L.wavelength:
+            continue
+
+        channel = "x+iy>x-iy" if L.atom in ("fin", "ellipse") else "y>y"
+        want = np.array([float(x) for x in query(tool, [f"choice {path} {DESIGN:.17g} {channel}"])[0].split()])
+        got = ms.choose(L, DESIGN, channel)
+        want = want.reshape(got.shape)
+        differ = int(np.sum(np.any(got != want, axis=1)))
+        check(f"{name}: choice of atoms for {channel}, {differ} of {got.shape[0]} bins differ", float(np.max(np.abs(got - want))), 0.0)
+
+        Z = ms.zone_average(L, got)
+        n = 200
+        w = rng.choice(L.wavelength, n)
+        t = rng.uniform(0, L.theta[-1], n)
+        p = rng.uniform(-200, 200, n)
+        lines = [f"zone {path} {DESIGN:.17g} {w[i]:.17g} {t[i]:.17g} {p[i]:.17g} {channel}" for i in range(n)]
+        want = [as_jones(s) for s in query(tool, lines)]
+        got, ok = ms.jones(Z, w, 0.0, t, p)
+        check(f"{name}: zone average, {int(ok.sum())} of {n} inside the library", compare(want, got, ok), 1e-12)
 
     L = ms.load(POSTS)
     ws = rng.uniform(500, 720, 20)
     want = np.array([[float(x) for x in s.split()] for s in query(tool, [f"media {POSTS} {x:.17g}" for x in ws])])
     got = np.stack(ms.media(L, ws), axis=1)
     check("media", float(np.max(np.abs(got - want))), 1e-14)
-
-    want = np.array([float(x) for x in query(tool, [f"choice {POSTS} {DESIGN:.17g}"])[0].split()])
-    got = ms.choose(L, DESIGN)
-    check(f"choice of posts: {int(np.sum(got != want))} of {got.size} bins differ", float(np.max(np.abs(got - want))), 0.0)
-
-    Z = ms.zone_average(L, got)
-    n = 200
-    w = rng.choice(L.wavelength, n)
-    t = rng.uniform(0, L.theta[-1], n)
-    p = rng.uniform(-200, 200, n)
-    lines = [f"zone {POSTS} {DESIGN:.17g} {w[i]:.17g} {t[i]:.17g} {p[i]:.17g}" for i in range(n)]
-    want = [as_jones(s) for s in query(tool, lines)]
-    got, ok = ms.jones(Z, w, 0.0, t, p)
-    same_ok = all((want[i] is not None) == bool(ok[i]) for i in range(n))
-    worst = max((np.max(np.abs(got[i] - want[i])) for i in range(n) if want[i] is not None), default=0.0)
-    check(f"zone average, {int(ok.sum())} of {n} inside the library", worst if same_ok else np.inf, 1e-12)
 
     print("all passed" if failures == 0 else f"{failures} failed")
     return 1 if failures else 0

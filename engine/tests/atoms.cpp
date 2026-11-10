@@ -11,6 +11,8 @@
 //    as the ring, an atom reaching its neighbors, an unknown atom.
 // 5. The example libraries, round posts and supercells, written before atoms, still load, as
 //    round posts (C4v) and supercells (C1v).
+// 6. The geometric phase: fins chosen for a circular channel give, solved directly, the target
+//    phase; the fin turns by half the phase; and the zone average keeps only the converted light.
 //
 //   atoms [examples/libraries]
 #include "metasurface/atoms.hpp"
@@ -147,7 +149,78 @@ int main(int argc, char** argv) {
         check(!ms::jones(*lib, 633, {200, 90, 15}, 0, 0, &j), "a width outside the grid: none");
         check(!ms::jones(*lib, 633, {200, 70}, 0, 0, &j), "two parameters for a fin: none");
         check(!ms::jones(*lib, 633, 70, 0, 0, &j), "one parameter for a fin: none");
-        check(!ms::choose(*lib, 633).ok, "no choice of atoms from a library of several parameters, so far");
+        ms::Channel ch;
+        check(!ms::parse_channel("x+iy>z", &ch) && !ms::parse_channel("circular", &ch) && ms::parse_channel("x", &ch) &&
+                  ch.name == "x>x",
+              "channels: x is x>x; z and circular are not channels");
+    }
+
+    // 6. The geometric phase: fins 230 by 100, 700 tall, in a 300 lattice, at angles every 7.5
+    //    degrees, normal incidence, chosen for a circular channel. Each chosen fin, solved directly,
+    //    must give the target phase in that channel, to the lookup's interpolation in angle (5
+    //    degrees with steps of 15, 2.6 with 7.5, 1.4 with 5); the fin must turn by half the phase;
+    //    and the zone average must hold the converted light. The unconverted light averages out;
+    //    the other conversion leaves 0.024 of amplitude, because in a square lattice a turned fin
+    //    is not exactly the fin turned (its conversion varies by 8% with angle, its phase by 3.5
+    //    degrees from twice the angle).
+    {
+        std::printf("geometric phase\n");
+        ms::LibrarySpec s;
+        s.atom = "fin";
+        s.params = {{230}, {100}, {}};
+        for (int k = 0; k <= 24; ++k) s.params[2].push_back(7.5 * k);
+        s.wavelengths = {633};
+        s.n_atom = {2.4};
+        s.n_substrate = {1.46};
+        s.n_top = {1.0};
+        s.period = 300;
+        s.height = 700;
+        s.orders = 4;
+        ms::write_library(s, ms::solve_library(s), file);
+        const auto lib = ms::load(file);
+        const double scale = std::sqrt(1.0 / 1.46);
+        for (const char* name : {"x+iy>x-iy", "x-iy>x+iy"}) {
+            ms::Channel ch;
+            ms::parse_channel(name, &ch);
+            const ms::Choice c = ms::choose(*lib, 633, ch);
+            if (!c.ok) {
+                check(false, std::string(name) + ": a choice");
+                continue;
+            }
+            double worst = 0, amin = 1e9, amax = 0, turn = 0;
+            for (int k = 0; k < 12; ++k) {
+                const double psi = 2 * ms::kPi * (k + 0.5) / 12;
+                const ms::cd a = ms::channel_amplitude(direct(s, ms::atom_for(c, psi), 0, 0), ch) * scale;
+                worst = std::max(worst, std::abs(std::remainder(std::arg(a) - psi, 2 * ms::kPi)));
+                amin = std::min(amin, std::abs(a));
+                amax = std::max(amax, std::abs(a));
+            }
+            for (size_t b = 0; b < c.atoms.size(); ++b) turn += std::remainder(c.atoms[(b + 1) % c.atoms.size()][2] - c.atoms[b][2], 180.0);
+            char line[200];
+            std::snprintf(line, sizeof line, "%s: chosen fins solved directly give the target phase within %.2f degrees", name,
+                          worst * 180 / ms::kPi);
+            check(worst * 180 / ms::kPi < 3.5, line);
+            std::snprintf(line, sizeof line, "%s: the fin turns %.1f degrees over a 2 pi zone (+-180: the geometric phase)", name, turn);
+            check(std::abs(std::abs(turn) - 180) < 1e-6, line);
+            std::snprintf(line, sizeof line, "%s: converted amplitude %.3f to %.3f", name, amin, amax);
+            check(amin > 0.7 && amax - amin < 0.1, line);
+
+            // The zone average in the circular channels.
+            const auto Z = ms::zone_average(*lib, c);
+            ms::Jones z;
+            ms::jones(*Z, 633, 0.0, 0, 0, &z);
+            ms::Channel other, same_in, same_out;
+            const std::string n = name, in = n.substr(0, 4), out = n.substr(5);
+            ms::parse_channel(out + ">" + in, &other);
+            ms::parse_channel(in + ">" + in, &same_in);
+            ms::parse_channel(out + ">" + out, &same_out);
+            const double design = std::abs(ms::channel_amplitude(z, ch)) * scale;
+            const double unconverted = std::max(std::abs(ms::channel_amplitude(z, same_in)), std::abs(ms::channel_amplitude(z, same_out))) * scale;
+            const double reverse = std::abs(ms::channel_amplitude(z, other)) * scale;
+            std::snprintf(line, sizeof line, "%s: zone average, design channel %.3f, unconverted %.1e, other conversion %.3f", name,
+                          design, unconverted, reverse);
+            check(design > 0.7 && unconverted < 1e-3 && reverse < 0.04, line);
+        }
     }
 
     // 4. Atoms refused.
