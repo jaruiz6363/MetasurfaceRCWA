@@ -637,7 +637,8 @@ written, loaded back and looked up:
 θ = 20°; the Jones matrix entries compared. A folded azimuth that lands on the grid must give the
 direct solve at that azimuth, to the 10 decimals the file keeps. That checks the symmetry claimed
 for each atom and the sign a mirror gives t_sp and t_ps. At the grid points themselves the lookup
-returns the solve to 7 × 10⁻¹¹.
+returns the solve to 7 × 10⁻¹¹. At θ = 0 the same folds agree as well: to 6 × 10⁻¹¹, and to
+6 × 10⁻⁹ for hexagonal holes with normal vectors.
 
 **Hexagonal lattices.** The first run folded hexagonal holes with errors of 10⁻²: the lattice is
 solved as its rectangular cell, and a rectangular block of orders does not keep the lattice's 60°
@@ -693,3 +694,37 @@ parameters):
 - **Zone average:** agrees to 5 × 10⁻¹⁶.
 
 `check_optiland.py` passes unchanged. (2026-11-09.)
+
+**The frame at normal incidence** (`atoms`, part 7). The example fin library
+(`examples/libraries/tio2_300_fins.csv`) traced in Optiland (`fin_metalens.py`) sent 0.37 of the
+opposite hand to the focus at 532 nm and 3°. A fine scan in θ at 532 nm showed why. From θ = 0 to
+0.5°, at φ = 90°, t_ss and t_pp traded values and t_sp and t_ps changed sign, then varied smoothly.
+The engine takes s = y at normal incidence whatever φ is, while at any θ > 0, s = z × k turns with
+φ. So below the first oblique θ the lookup blended matrices in two frames 90° apart. A round post's
+matrix is the same in every frame at normal incidence (t_ss = t_pp and t_sp = t_ps = 0, to 10⁻¹⁰ in
+the example post library), so the post libraries never showed it. `solve_library` now writes the
+θ = 0 rows in the limit along their own φ, s = (−sin φ, cos φ, 0), which is y at φ = 0. Rows at
+φ = 0 are unchanged. The θ = 0 rows of the fin library were solved again and replaced. The test now
+checks every atom: a row at θ = 0 against a direct solve at θ = 0.01°, at each azimuth, agrees to
+1.2 × 10⁻⁶. After the fix the opposite hand gets 0.012 at 3° and 0.027 at 6°. The unpolarized
+efficiency did not change, since the power a matrix transmits does not depend on the frame it is
+written in. The supercell library was right all along: its reader expects s = y at θ = 0.
+(2026-11-10.)
+
+**The geometric-phase metalens** (`examples/optiland/fin_metalens.py`). It is the example metalens
+(f = 2 mm, aperture 1 mm, on 0.5 mm of fused silica, designed at 633 nm) with the fin library
+(TiO₂ fins 230 × 100 × 700 nm, 300 nm lattice, angles every 7.5°, orders −6..6, within 0.011 of
+−8..8), chosen for x+iy in and x−iy out, in the sampled mode. The share of the light reaching the
+focus, averaged over the pupil, at fields 0°, 3° and 6°:
+
+| Input | 532 nm | 633 nm | 700 nm |
+|---|---|---|---|
+| x+iy (the design's hand) | 0.880 / 0.786 / 0.687 | 0.875 / 0.879 / 0.884 | 0.578 / 0.581 / 0.583 |
+| x−iy (the other hand) | 0.010 / 0.012 / 0.027 | 0.001 / 0.001 / 0.001 | 0.002 / 0.002 / 0.002 |
+| unpolarized | 0.445 / 0.399 / 0.357 | 0.438 / 0.440 / 0.443 | 0.290 / 0.291 / 0.293 |
+
+The other hand gets the opposite phase and leaves in another order, so unpolarized light delivers
+half. At the focus, x+iy in arrives as x−iy to 0.985 at 633 nm. The phase is the same at every
+wavelength, so the focal length goes as 1/λ: 2.394 mm at 532 nm and 1.800 mm at 700 nm, against
+2.000 mm at 633 nm. At 532 nm the fins lose efficiency with the angle of incidence (in a fine scan,
+T_s falls from 0.47 to 0.22 between 0.5° and 6° in the glass), hence 0.69 at 6°. (2026-11-10.)

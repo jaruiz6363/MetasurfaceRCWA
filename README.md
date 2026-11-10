@@ -56,7 +56,7 @@ Python.
 | `engine/tools/` | `library` builds metasurface libraries of any meta-atom (posts, holes, rings, squares, crosses, fins, ellipses); `supercell` builds supercell libraries; `stacked` compares stacked post layers with single layers; `msquery` answers lookups, for checking ports. |
 | `engine/tests/` | The checks run by `ctest`. |
 | `examples/python/` | The shared library from Python through `ctypes`: a coating, a grating and a post library. |
-| `examples/libraries/` | Example post and supercell libraries (TiO₂ posts, 300 nm lattice, 633 nm). |
+| `examples/libraries/` | Example libraries: TiO₂ posts, their supercells and turned fins, 300 nm lattice, 532, 633 and 700 nm. |
 | `examples/optiland/` | The metasurface surface in Optiland, with an example metalens and its checks. |
 | `fdtd/` | MEEP scripts for the reference results. |
 | `references/` | Published numbers digitized for the checks, and S4 scripts. |
@@ -85,7 +85,8 @@ circles, polygons, and shapes nested inside others (rings, hollow and core–she
 libraries can be made of seven meta-atoms (posts, holes, rings, squares, crosses, fins, ellipses),
 each set by named parameters, with the symmetry their cells share stated in the file. The choice
 of meta-atoms for a phase and the zone average take any of them, for a stated polarization channel,
-so turned fins give a geometric phase; the Python port for Optiland does the same. The supercells
+so turned fins give a geometric phase; the Python port for Optiland does the same, with an example
+geometric-phase metalens. The supercells
 still take round posts. Next: supercells of any atom, and interpolating fin angles in a frame that
 turns with the fin.
 

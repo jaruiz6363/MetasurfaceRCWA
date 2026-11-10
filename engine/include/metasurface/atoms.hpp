@@ -248,8 +248,13 @@ inline std::vector<LibraryRow> solve_library(const LibrarySpec& s) {
             const rcwa::Options o = lattice_options(s.orders, s.hexagonal, s.laurent);
             for (double th : s.thetas)
                 for (double ph : s.phis) {
-                    jobs.push_back({st, {s.wavelengths[w], th, ph, 1.0, 0.0}, o});
-                    jobs.push_back({st, {s.wavelengths[w], th, ph, 0.0, 1.0}, o});
+                    // At theta = 0 the engine's s is y whatever phi; the row's s and p are the
+                    // limit of z x k and k x s as theta -> 0 along phi instead, so that the rows
+                    // turn with phi as at every other theta: s = cos phi y + sin phi p0,
+                    // p = -sin phi y + cos phi p0, with p0 = -x the engine's p there.
+                    const double c = th == 0 ? std::cos(ph * kPi / 180) : 1.0, n = th == 0 ? std::sin(ph * kPi / 180) : 0.0;
+                    jobs.push_back({st, {s.wavelengths[w], th, ph, c, n}, o});
+                    jobs.push_back({st, {s.wavelengths[w], th, ph, -n, c}, o});
                 }
         }
     const std::vector<rcwa::Result> results = rcwa::solve_all(jobs, s.threads);
@@ -261,7 +266,10 @@ inline std::vector<LibraryRow> solve_library(const LibrarySpec& s) {
     std::vector<LibraryRow> rows;
     for (size_t k = 0; k < results.size(); k += 2) {
         const rcwa::Order a = zero_order(results[k]), b = zero_order(results[k + 1]);  // s in, p in
-        rows.push_back({results[k].T, results[k + 1].T, {a.ts, b.ts, a.tp, b.tp}});
+        // The transmitted zero order, also along z at theta = 0, into the same s and p.
+        const double c = jobs[k].inc.te.real(), n = jobs[k].inc.tm.real();
+        rows.push_back({results[k].T, results[k + 1].T,
+                        {c * a.ts + n * a.tp, c * b.ts + n * b.tp, -n * a.ts + c * a.tp, -n * b.ts + c * b.tp}});
     }
     return rows;
 }

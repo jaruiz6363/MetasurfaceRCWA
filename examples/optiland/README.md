@@ -10,6 +10,7 @@ gives the model.
 | `ms_library.py` | The libraries and the lookup: a NumPy port of `engine/include/metasurface/metasurface.hpp`, vectorized over rays. |
 | `ms_optiland.py` | `MetasurfaceInteractionModel`, the surface, and `add_metasurface`, which puts one in a lens. |
 | `metalens.py` | An example lens, with what the metasurface does to it. |
+| `fin_metalens.py` | The same lens with turned fins: a geometric phase. |
 | `check_port.py` | The port against `metasurface.hpp`, value by value, through `engine/tools/msquery`. |
 | `check_optiland.py` | The surface against Optiland's own phase surface and against the RCWA engine solved at each ray's angles. |
 
@@ -18,6 +19,7 @@ also need the engine built (see the repository's README): `msquery`, `library` a
 
 ```
 python metalens.py
+python fin_metalens.py
 python check_port.py [msquery] [more libraries .csv ...]
 python check_optiland.py
 ```
@@ -117,3 +119,52 @@ metalens's coma does, to 6.3 µm at 6°.
 
 **Polarization.** The last table is the share of the field at the focus that the lens has turned
 from x to y. It is under 10⁻⁴: these round posts hardly mix polarizations.
+
+## The geometric-phase example
+
+`fin_metalens.py` is the same lens made of turned TiO₂ fins, 230 × 100 nm and 700 nm tall, in the
+same 300 nm lattice (`examples/libraries/tio2_300_fins.csv`, angles every 7.5°). The fins are
+chosen at 633 nm for `channel="x+iy>x-iy"`. A fin turned by α gives circularly polarized light of
+the opposite hand a phase of 2α, at every wavelength. It prints:
+
+```
+Design-order efficiency, averaged over the pupil
+                      0 deg      3 deg      6 deg
+x+iy        532      0.880      0.786      0.687
+x+iy        633      0.875      0.879      0.884
+x+iy        700      0.578      0.581      0.583
+x-iy        532      0.010      0.012      0.027
+x-iy        633      0.001      0.001      0.001
+x-iy        700      0.002      0.002      0.002
+unpolarized 532      0.445      0.399      0.357
+unpolarized 633      0.438      0.440      0.443
+unpolarized 700      0.290      0.291      0.293
+
+Polarized, x+iy in, 633 nm: the share of |E|^2 at the focus in x-iy
+    0 deg  0.9851
+    3 deg  0.9842
+    6 deg  0.9812
+
+RMS spot radius at 633 nm (um)
+    0 deg    0.00
+    3 deg    2.81
+    6 deg    6.30
+
+On axis: best focus from the metasurface (mm), and its RMS spot radius there (um)
+  532 nm   2.394    0.75
+  633 nm   2.000    0.00
+  700 nm   1.800    0.58
+```
+
+**Only one hand focuses.** Light of the design's hand, x+iy, reaches the focus at 0.88 at 633 nm,
+and arrives there as x−iy. The other hand gets the opposite phase, so the lens spreads it instead
+of focusing it, and almost none of it reaches the focus. Unpolarized light is half of each, so
+under half of it focuses: 0.44 at 633 nm.
+
+**Efficiency against wavelength.** The phase comes from the fins' angles alone, so it is right at
+every wavelength. Only how much light the fins convert changes: 0.88 at 532 nm on axis, against
+0.2 for the posts, and 0.58 at 700 nm. At 532 nm the fins also lose efficiency with the angle of
+incidence, to 0.69 at 6°.
+
+**Focus against wavelength.** A fixed phase bends longer wavelengths more, so the focal length
+goes as 1/λ: 2.39 mm at 532 nm and 1.80 mm at 700 nm. The posts' lens has the same shift.

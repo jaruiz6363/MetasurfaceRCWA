@@ -207,6 +207,13 @@ t_ss, t_sp, t_ps, t_pp (first index out, second in) in the engine's s and p (s =
 p = k × s). There is one row per point of the full grid. The Jones matrix is complete, so an atom
 that mixes polarizations, such as a turned fin, is described as fully as a round post.
 
+At θ = 0, z × k is zero. There the rows take the limit along their own azimuth,
+s = (−sin φ, cos φ, 0), which is y at φ = 0. The frame of s and p then turns with φ at every θ,
+including 0, so that the lookup can interpolate between θ = 0 and the next θ. The engine itself
+takes s = y at normal incidence whatever φ is. For a round post this makes no difference, since
+its matrix is the same in any frame there. For a turned fin it does: libraries written before
+this rule blend two different frames below the first oblique θ.
+
 **Symmetry.** The header states the symmetry every cell of the library shares, lattice and atom
 together, as Cn or Cnv. Cn means unchanged by turns of 360/n degrees about the normal. Cnv adds the
 mirror y → −y, and with it mirrors every 180/n degrees. A turn leaves the Jones matrix in s and p

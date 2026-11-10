@@ -18,9 +18,10 @@
 // incidence at theta from the normal in the incident medium and in the plane at azimuth phi from
 // the lattice's x axis, for a metasurface surface in a ray tracer (docs/METASURFACE.md). Each row
 // is one wavelength, set of parameters, theta and phi: t_ss, t_sp, t_ps, t_pp, the first index
-// the transmitted wave's, the second the incident wave's, in the engine's s (z x k; y at
-// theta = 0) and p (k x s), phases at x = y = 0 and the exit side. Two solves per row, s in and p
-// in. Lines starting # before the column names record the atom, the symmetry its cells share
+// the transmitted wave's, the second the incident wave's, in the engine's s (z x k) and p (k x s);
+// at theta = 0 their limit along phi, s = (-sin phi, cos phi, 0), so that the rows turn with phi
+// at every theta (the engine itself takes s = y there). Phases at x = y = 0 and the exit side.
+// Two solves per row, s in and p in. Lines starting # before the column names record the atom, the symmetry its cells share
 // (phis need only cover 0 to 180 / n for Cnv, 360 / n for Cn), the lattice, the media and the
 // solver, as key=value. An atom other than post without thetas: theta 0 and phi 0 only.
 //

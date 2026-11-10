@@ -7,9 +7,11 @@
 // phi on a complete grid, each with the zero order's Jones matrix t_ss, t_sp, t_ps, t_pp (first
 // index out, second in). The columns are wavelength, the atom's parameters by name (radius for a
 // round post; engine/include/metasurface/atoms.hpp lists the atoms), theta, phi, T_s, T_p and the
-// Jones matrix. Lengths in nm, angles in degrees. s is z x k (y at theta = 0) and p is k x s, for
-// the incident wave and the transmitted one alike (the engine's convention,
-// engine/include/rcwa/rcwa.hpp).
+// Jones matrix. Lengths in nm, angles in degrees. s is z x k and p is k x s, for the incident wave
+// and the transmitted one alike (the engine's convention, engine/include/rcwa/rcwa.hpp); at
+// theta = 0, s = (-sin phi, cos phi, 0), the limit along the row's phi, so that the frame turns
+// with phi at every theta (y at phi = 0, as the engine has it). A ray at normal incidence takes
+// phi = 0.
 //
 // SYMMETRY. The file states the symmetry its cells share, lattice and meta-atom together, as Cn or
 // Cnv: unchanged by turns of 360 / n degrees about z and, for Cnv, by the mirror y -> -y too (and

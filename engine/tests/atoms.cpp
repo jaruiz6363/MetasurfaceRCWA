@@ -13,6 +13,8 @@
 //    round posts (C4v) and supercells (C1v).
 // 6. The geometric phase: fins chosen for a circular channel give, solved directly, the target
 //    phase; the fin turns by half the phase; and the zone average keeps only the converted light.
+// 7. At normal incidence the rows are the limit of oblique incidence along their azimuth (the frame
+//    of s and p turns with phi there too), for every atom.
 //
 //   atoms [examples/libraries]
 #include "metasurface/atoms.hpp"
@@ -120,14 +122,23 @@ int main(int argc, char** argv) {
         std::snprintf(line, sizeof line, "the grid points: %.1e", worst);
         check(worst < 1e-9, line);
 
-        // 1. Folded azimuths against direct solves.
-        for (double ph : c.queries) {
-            ms::Jones j;
-            const bool found = ms::jones(*lib, 633, q, 20, ph, &j);
-            const double d = found ? diff(j, direct(s, q, 20, ph)) : 1;
-            std::snprintf(line, sizeof line, "phi %g folded, against a direct solve: %.1e", ph, d);
-            check(d < c.tol, line);
-        }
+        // 1. Folded azimuths against direct solves, oblique and at normal incidence (where the
+        //    rows' s and p are their limit along phi).
+        for (double th : {20.0, 0.0})
+            for (double ph : c.queries) {
+                ms::Jones j;
+                const bool found = ms::jones(*lib, 633, q, th, ph, &j);
+                const double d = found ? diff(j, direct(s, q, th, ph)) : 1;
+                std::snprintf(line, sizeof line, "theta %g, phi %g folded, against a direct solve: %.1e", th, ph, d);
+                check(d < c.tol, line);
+            }
+
+        // 7. Normal incidence is the limit of oblique incidence along each phi: the frame turns
+        //    with phi at theta = 0 too, so a row at theta = 0 is the row at theta -> 0.
+        worst = 0;
+        for (double ph : c.phis) worst = std::max(worst, diff(direct(s, q, 0, ph), direct(s, q, 0.01, ph)));
+        std::snprintf(line, sizeof line, "theta 0 against theta 0.01 at each phi: %.1e", worst);
+        check(worst < 1e-3, line);
     }
 
     // 3. The lookup's refusals.
