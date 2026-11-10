@@ -728,3 +728,18 @@ half. At the focus, x+iy in arrives as x−iy to 0.985 at 633 nm. The phase is t
 wavelength, so the focal length goes as 1/λ: 2.394 mm at 532 nm and 1.800 mm at 700 nm, against
 2.000 mm at 633 nm. At 532 nm the fins lose efficiency with the angle of incidence (in a fine scan,
 T_s falls from 0.47 to 0.22 between 0.5° and 6° in the glass), hence 0.69 at 6°. (2026-11-10.)
+
+**The choice for two targets** (`atoms`, part 8; [METASURFACE.md](METASURFACE.md#choosing-atoms-for-two-targets)).
+With the example posts, 120 phase steps per target:
+- **The same target twice** (633 nm, y > y): along the diagonal ψ₁ = ψ₂, the choice is the
+  one-target choice, atom for atom.
+- **532 and 633 nm:** in all 14,400 pairs, the chosen atom costs no more than the one-target
+  choice for either phase.
+- **The design orders** at normal incidence are 0.407 at 532 nm and 0.706 at 633 nm. These match
+  the coverage study's prototype exactly.
+
+**The port** (`check_port.py`) now also compares the choice for two targets (the library's first
+wavelength and 633 nm) and both design orders against `msquery`. The posts, fins, 1400 nm-tall
+rings and 700 nm-tall crosses give identical choices in all 14,400 pairs, and design orders that
+agree to 6 × 10⁻¹⁶. Libraries with θ = 0 only are now looked up at θ = 0 rather than missed.
+(2026-11-10.)

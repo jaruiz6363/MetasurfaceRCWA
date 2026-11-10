@@ -5,6 +5,9 @@
 //   jones <library> <wavelength> <q> <theta> <phi>              t_ss t_sp t_ps t_pp (re im each), or "none"
 //   zone <library> <design> <wavelength> <theta> <phi> [channel] the zone average's Jones matrix, or "none"
 //   choice <library> <design> [channel]                         the atom of every phase bin, its parameters in turn
+//   pair <library> <w1> <channel1> <w2> <channel2>              the choice for two targets: the atom of every pair of bins
+//   pairzone <library> <w1> <channel1> <w2> <channel2> <k> <wavelength> <theta> <phi>
+//                                                               its design order for target k (1 or 2), or "none"
 //   media <library> <wavelength>                                n_incident n_exit
 //
 // q is the atom's parameters, comma separated (a post's radius alone). The channel is as
@@ -85,6 +88,30 @@ int main() {
                     first = false;
                 }
             std::printf("\n");
+        } else if (what == "pair" || what == "pairzone") {
+            ms::Target t1, t2;
+            in >> t1.wavelength_nm;
+            if (!channel(&t1.channel)) return 1;
+            in >> t2.wavelength_nm;
+            if (!channel(&t2.channel)) return 1;
+            if (what == "pair") {
+                const auto c = cache.pair_choice(lib, t1, t2);
+                bool first = true;
+                for (const auto& q : c->atoms)
+                    for (double x : q) {
+                        std::printf("%s%.17g", first ? "" : " ", x);
+                        first = false;
+                    }
+                std::printf("\n");
+            } else {
+                int k;
+                double w, t, p;
+                in >> k >> w >> t >> p;
+                const auto zones = cache.pair_zones(lib, t1, t2, k);
+                ms::Jones j;
+                if (zones->error.empty() && ms::jones(*zones, w, 0.0, t, p, &j)) print_jones(j);
+                else std::printf("none\n");
+            }
         } else if (what == "media") {
             double w, ni, ne;
             in >> w;

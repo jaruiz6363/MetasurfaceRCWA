@@ -439,12 +439,9 @@ struct Choice {
     bool ok = false;
 };
 
-inline Choice choose(const Library& L, double design_nm, const Channel& ch = Channel{}, int bins = 3600) {
-    Choice c;
-    if (L.params.empty() || L.supercell) return c;
-    double ni, ne;
-    media(L, design_nm, &ni, &ne);
-    const double scale = std::sqrt(ne / ni);
+// The atoms the choice searches: every combination of the parameters on the finer grid, the last
+// parameter fastest.
+inline std::vector<std::vector<double>> candidates(const Library& L) {
     const int sub = L.params.size() == 1 ? 20 : 8;
     std::vector<std::vector<double>> fine;  // each parameter's finer grid
     for (const auto& g : L.params) {
@@ -464,12 +461,31 @@ inline Choice choose(const Library& L, double design_nm, const Channel& ch = Cha
             }
         qs = next;
     }
-    std::vector<cd> ts;
+    return qs;
+}
+
+// Their amplitudes in channel ch at normal incidence and wavelength w, scaled so the square is the
+// power transmitted; false if w is not in the library.
+inline bool amplitudes(const Library& L, const std::vector<std::vector<double>>& qs, double w, const Channel& ch,
+                       std::vector<cd>* ts) {
+    double ni, ne;
+    media(L, w, &ni, &ne);
+    const double scale = std::sqrt(ne / ni);
+    ts->clear();
     for (const auto& q : qs) {
         Jones j;
-        if (!jones(L, design_nm, q, 0, 0, &j)) return c;
-        ts.push_back(channel_amplitude(j, ch) * scale);
+        if (!jones(L, w, q, 0, 0, &j)) return false;
+        ts->push_back(channel_amplitude(j, ch) * scale);
     }
+    return true;
+}
+
+inline Choice choose(const Library& L, double design_nm, const Channel& ch = Channel{}, int bins = 3600) {
+    Choice c;
+    if (L.params.empty() || L.supercell) return c;
+    const auto qs = candidates(L);
+    std::vector<cd> ts;
+    if (!amplitudes(L, qs, design_nm, ch, &ts)) return c;
     c.atoms.resize(size_t(bins));
     for (int b = 0; b < bins; ++b) {
         const cd target = std::polar(1.0, 2 * kPi * (b + 0.5) / bins);
@@ -493,6 +509,64 @@ inline const std::vector<double>& atom_for(const Choice& c, double psi) {
 // A library of one parameter: the post radius (or the one size) for psi.
 inline double post_for(const Choice& c, double psi) { return atom_for(c, psi)[0]; }
 
+// THE CHOICE FOR TWO TARGETS. A lens corrected for two wavelengths needs at each point one phase
+// at the first and another at the second, each only modulo 2 pi; the same holds for two channels
+// (x and y, or the two circular polarizations) at one wavelength. A target is a wavelength and a
+// channel. For each pair of target phases (psi_1, psi_2), tabulated in `bins` steps each, the atom
+// whose scaled amplitudes a_1, a_2 (as choose() scales them) minimize
+//     |a_1 - e^{i psi_1}|^2 + |a_2 - e^{i psi_2}|^2,
+// among the same candidates choose() searches. A library of one parameter traces only a curve
+// through the pairs, so most pairs get a poor atom; atoms of more parameters, and taller ones,
+// reach more of them (docs/METASURFACE.md, Choosing atoms for two targets).
+struct Target {
+    double wavelength_nm = 0;
+    Channel channel;
+};
+
+struct PairChoice {
+    int bins = 0;                            // steps per target phase
+    std::vector<std::vector<double>> atoms;  // bins x bins, psi_2 fastest
+    bool ok = false;
+};
+
+inline PairChoice choose_pair(const Library& L, const Target& t1, const Target& t2, int bins = 120) {
+    PairChoice c;
+    if (L.params.empty() || L.supercell || bins < 1) return c;
+    const auto qs = candidates(L);
+    std::vector<cd> a1, a2;
+    if (!amplitudes(L, qs, t1.wavelength_nm, t1.channel, &a1) || !amplitudes(L, qs, t2.wavelength_nm, t2.channel, &a2)) return c;
+    c.bins = bins;
+    c.atoms.resize(size_t(bins) * size_t(bins));
+    for (int b1 = 0; b1 < bins; ++b1) {
+        const cd e1 = std::polar(1.0, 2 * kPi * (b1 + 0.5) / bins);
+        for (int b2 = 0; b2 < bins; ++b2) {
+            const cd e2 = std::polar(1.0, 2 * kPi * (b2 + 0.5) / bins);
+            size_t best = 0;
+            double least = std::norm(a1[0] - e1) + std::norm(a2[0] - e2);
+            for (size_t i = 1; i < qs.size(); ++i) {
+                const double d = std::norm(a1[i] - e1) + std::norm(a2[i] - e2);
+                if (d < least) {
+                    least = d;
+                    best = i;
+                }
+            }
+            c.atoms[size_t(b1) * size_t(bins) + size_t(b2)] = qs[best];
+        }
+    }
+    c.ok = true;
+    return c;
+}
+
+// The atom chosen for the target phases psi_1 and psi_2 (radians).
+inline const std::vector<double>& atom_for(const PairChoice& c, double psi_1, double psi_2) {
+    const auto bin = [&](double psi) {
+        double u = std::fmod(psi / (2 * kPi), 1.0);
+        if (u < 0) u += 1;
+        return size_t(std::min(c.bins - 1, int(u * c.bins)));
+    };
+    return c.atoms[bin(psi_1) * size_t(c.bins) + bin(psi_2)];
+}
+
 // THE ZONE AVERAGE. Where the phase wraps, every 2 pi zone holds the same run of atoms, and the
 // field after them, J(atom(psi)) as a function of the target phase psi, repeats with psi: it is a
 // sum of orders c_m e^{i m psi}, order m focusing as a diffractive surface's order m does. The
@@ -505,10 +579,23 @@ inline double post_for(const Choice& c, double psi) { return atom_for(c, psi)[0]
 // to order 0, so c_1 keeps only the converted part, as it should.
 // Returned as a library of one parameter, 0, on the library's own wavelengths, thetas and phis, so
 // jones() interpolates and folds it as it does the atoms; the average is over the choice's bins.
-inline std::shared_ptr<const Library> zone_average(const Library& L, const Choice& c) {
+//
+// FOR TWO TARGETS the atoms depend on two phases, and along a lens corrected for two wavelengths
+// psi_1 and psi_2 wrap at different rates (their gradients in the ratio of the wavelengths), so
+// over any stretch of the lens the atoms run through every pair. The field is then a sum of orders
+// c_mn e^{i (m psi_1 + n psi_2)}, and the design order for target 1 is (1, 0), the average over
+// every pair
+//     c_10 = < J(atom(psi_1, psi_2)) e^{-i psi_1} >,
+// and for target 2 the order (0, 1), with e^{-i psi_2}. Orders such as (m, n) = (-4, 6), whose
+// gradient m + n lambda_1 / lambda_2 nearly matches the design order's, focus near it; they are
+// weak, and left out here.
+//
+// In general: the average of J(atoms[b]) e^{-i psis[b]} over b.
+inline std::shared_ptr<const Library> zone_average(const Library& L, const std::vector<std::vector<double>>& atoms,
+                                                   const std::vector<double>& psis) {
     auto Z = std::make_shared<Library>();
-    if (!c.ok) {
-        Z->error = "no choice of posts";
+    if (atoms.empty() || atoms.size() != psis.size()) {
+        Z->error = "no choice of atoms";
         return Z;
     }
     Z->hexagonal = L.hexagonal;
@@ -523,21 +610,35 @@ inline std::shared_ptr<const Library> zone_average(const Library& L, const Choic
     Z->params = {{0.0}};
     Z->theta = L.theta;
     Z->phi = L.phi;
-    const size_t bins = c.atoms.size();
+    const size_t n = atoms.size();
     Z->data.assign(L.wavelength.size() * L.theta.size() * L.phi.size(), Jones{});
     for (size_t w = 0; w < L.wavelength.size(); ++w)
         for (size_t t = 0; t < L.theta.size(); ++t)
             for (size_t p = 0; p < L.phi.size(); ++p) {
                 Jones sum{};
-                for (size_t b = 0; b < bins; ++b) {
+                for (size_t b = 0; b < n; ++b) {
                     Jones j;
-                    jones(L, L.wavelength[w], c.atoms[b], L.theta[t], L.phi[p], &j);
-                    const cd undo = std::polar(1.0 / double(bins), -2 * kPi * (double(b) + 0.5) / double(bins));
+                    jones(L, L.wavelength[w], atoms[b], L.theta[t], L.phi[p], &j);
+                    const cd undo = std::polar(1.0 / double(n), -psis[b]);
                     for (int k = 0; k < 4; ++k) sum[size_t(k)] += j[size_t(k)] * undo;
                 }
                 Z->data[(w * L.theta.size() + t) * L.phi.size() + p] = sum;
             }
     return Z;
+}
+
+inline std::shared_ptr<const Library> zone_average(const Library& L, const Choice& c) {
+    std::vector<double> psis;
+    for (size_t b = 0; b < c.atoms.size(); ++b) psis.push_back(2 * kPi * (double(b) + 0.5) / double(c.atoms.size()));
+    return c.ok ? zone_average(L, c.atoms, psis) : zone_average(L, {}, {});
+}
+
+// The design order for target 1 or 2 of a choice for two targets.
+inline std::shared_ptr<const Library> zone_average(const Library& L, const PairChoice& c, int target) {
+    std::vector<double> psis;
+    for (int b1 = 0; b1 < c.bins; ++b1)
+        for (int b2 = 0; b2 < c.bins; ++b2) psis.push_back(2 * kPi * ((target == 1 ? b1 : b2) + 0.5) / c.bins);
+    return c.ok && (target == 1 || target == 2) ? zone_average(L, c.atoms, psis) : zone_average(L, {}, {});
 }
 
 // A zone of N posts (the zone's width over the period) samples the phase in N steps, each post's
@@ -575,13 +676,30 @@ public:
         if (!p) p = zone_average(*L, *c);
         return p;
     }
+    std::shared_ptr<const PairChoice> pair_choice(const std::shared_ptr<const Library>& L, const Target& t1, const Target& t2) {
+        std::lock_guard<std::mutex> lock(m_);
+        auto& p = pairs_[{L.get(), t1.wavelength_nm, t1.channel.name, t2.wavelength_nm, t2.channel.name, 0}];
+        if (!p) p = std::make_shared<PairChoice>(choose_pair(*L, t1, t2));
+        return p;
+    }
+    // The design order of target 1 or 2.
+    std::shared_ptr<const Library> pair_zones(const std::shared_ptr<const Library>& L, const Target& t1, const Target& t2, int target) {
+        const auto c = pair_choice(L, t1, t2);
+        std::lock_guard<std::mutex> lock(m_);
+        auto& p = pair_zones_[{L.get(), t1.wavelength_nm, t1.channel.name, t2.wavelength_nm, t2.channel.name, target}];
+        if (!p) p = zone_average(*L, *c, target);
+        return p;
+    }
 
 private:
     using Key = std::tuple<const Library*, double, std::string>;
+    using PairKey = std::tuple<const Library*, double, std::string, double, std::string, int>;
     std::mutex m_;
     std::map<std::string, std::shared_ptr<const Library>> libs_;
     std::map<Key, std::shared_ptr<const Choice>> choices_;
     std::map<Key, std::shared_ptr<const Library>> zones_;
+    std::map<PairKey, std::shared_ptr<const PairChoice>> pairs_;
+    std::map<PairKey, std::shared_ptr<const Library>> pair_zones_;
 };
 
 }  // namespace ms

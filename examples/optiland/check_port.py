@@ -72,7 +72,7 @@ def main() -> int:
                       for g in L.params], axis=1)
         if L.supercell:
             q = rng.uniform(1 / 9, 1 / 2.5, (n, 1))
-        t = rng.uniform(0, L.theta[-1] + 3, n)
+        t = rng.uniform(0, L.theta[-1] + 3, n) if L.theta.size > 1 else np.where(rng.uniform(size=n) < 0.9, 0.0, 1.0)
         p = rng.uniform(-400, 400, n)
         lines = [f"jones {path} {w[i]:.17g} {','.join(f'{x:.17g}' for x in q[i])} {t[i]:.17g} {p[i]:.17g}" for i in range(n)]
         want = [as_jones(s) for s in query(tool, lines)]
@@ -97,6 +97,28 @@ def main() -> int:
         want = [as_jones(s) for s in query(tool, lines)]
         got, ok = ms.jones(Z, w, 0.0, t, p)
         check(f"{name}: zone average, {int(ok.sum())} of {n} inside the library", compare(want, got, ok), 1e-12)
+
+        # The choice for two targets: the library's first wavelength and the design wavelength.
+        other = L.wavelength[0] if L.wavelength[0] != DESIGN else L.wavelength[-1]
+        if other == DESIGN:
+            continue
+        pair = f"{other:.17g} {channel} {DESIGN:.17g} {channel}"
+        want = np.array([float(x) for x in query(tool, [f"pair {path} {pair}"])[0].split()])
+        got = ms.choose_pair(L, (other, channel), (DESIGN, channel))
+        want = want.reshape(got.shape)
+        differ = int(np.sum(np.any(got != want, axis=2)))
+        check(f"{name}: choice for {other:.0f} and {DESIGN:.0f} nm, {differ} of {got.shape[0] * got.shape[1]} pairs differ",
+              float(np.max(np.abs(got - want))), 0.0)
+        for k in (1, 2):
+            Z = ms.zone_average_pair(L, got, k)
+            n = 60
+            w = rng.choice(L.wavelength, n)
+            t = rng.uniform(0, L.theta[-1], n)
+            p = rng.uniform(-200, 200, n)
+            lines = [f"pairzone {path} {pair} {k} {w[i]:.17g} {t[i]:.17g} {p[i]:.17g}" for i in range(n)]
+            want = [as_jones(s) for s in query(tool, lines)]
+            got_z, ok = ms.jones(Z, w, 0.0, t, p)
+            check(f"{name}: design order of target {k}, {int(ok.sum())} of {n} inside the library", compare(want, got_z, ok), 1e-12)
 
     L = ms.load(POSTS)
     ws = rng.uniform(500, 720, 20)

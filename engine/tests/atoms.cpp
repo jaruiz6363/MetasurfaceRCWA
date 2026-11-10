@@ -15,6 +15,9 @@
 //    phase; the fin turns by half the phase; and the zone average keeps only the converted light.
 // 7. At normal incidence the rows are the limit of oblique incidence along their azimuth (the frame
 //    of s and p turns with phi there too), for every atom.
+// 8. The choice for two targets: the same target twice gives the one-target choice on the
+//    diagonal; each pair's atom costs no more than the one-target choices; and the design orders
+//    of the example posts chosen for 532 and 633 nm.
 //
 //   atoms [examples/libraries]
 #include "metasurface/atoms.hpp"
@@ -262,6 +265,47 @@ int main(int argc, char** argv) {
         const auto zones = ms::load(dir + "/tio2_300_supercells.csv");
         check(zones->error.empty() && zones->supercell && ms::symmetry_name(zones->symmetry) == "C1v",
               "tio2_300_supercells.csv: supercells, C1v" + (zones->error.empty() ? "" : ": " + zones->error));
+
+        // 8. The choice for two targets, with the example posts.
+        std::printf("two targets\n");
+        const int bins = 120;
+        ms::Target t532{532, {}}, t633{633, {}};
+        const ms::PairChoice same = ms::choose_pair(*posts, t633, t633, bins);
+        const ms::Choice one = ms::choose(*posts, 633, ms::Channel{}, bins);
+        bool diagonal = same.ok && one.ok;
+        for (int b = 0; diagonal && b < bins; ++b) diagonal = same.atoms[size_t(b) * bins + size_t(b)] == one.atoms[size_t(b)];
+        check(diagonal, "the same target twice: on the diagonal, the one-target choice");
+
+        const ms::PairChoice two = ms::choose_pair(*posts, t532, t633, bins);
+        const ms::Choice c532 = ms::choose(*posts, 532, ms::Channel{}, bins);
+        std::vector<ms::cd> a1, a2;
+        bool least = two.ok && c532.ok;
+        for (int b1 = 0; least && b1 < bins; ++b1)
+            for (int b2 = 0; least && b2 < bins; ++b2) {
+                // The chosen atom costs no more than the one-target choices for either phase.
+                const std::vector<std::vector<double>> q{two.atoms[size_t(b1) * bins + size_t(b2)], c532.atoms[size_t(b1)], one.atoms[size_t(b2)]};
+                ms::amplitudes(*posts, q, 532, ms::Channel{}, &a1);
+                ms::amplitudes(*posts, q, 633, ms::Channel{}, &a2);
+                const ms::cd e1 = std::polar(1.0, 2 * ms::kPi * (b1 + 0.5) / bins), e2 = std::polar(1.0, 2 * ms::kPi * (b2 + 0.5) / bins);
+                const auto cost = [&](size_t i) { return std::norm(a1[i] - e1) + std::norm(a2[i] - e2); };
+                least = cost(0) <= cost(1) && cost(0) <= cost(2);
+            }
+        check(least, "532 and 633 nm: each pair's atom costs no more than either one-target choice");
+
+        // The design orders at normal incidence: posts trace only a curve through the pairs, so
+        // both wavelengths lose (0.41 at 532 nm and 0.71 at 633 nm, against 0.95 and 0.96 alone).
+        double power[2];
+        for (int k = 1; k <= 2; ++k) {
+            const auto Z = ms::zone_average(*posts, two, k);
+            const double w = k == 1 ? 532 : 633;
+            ms::Jones j;
+            double ni, ne;
+            ms::media(*posts, w, &ni, &ne);
+            power[k - 1] = Z->error.empty() && ms::jones(*Z, w, 0.0, 0, 0, &j) ? std::norm(ms::channel_amplitude(j, ms::Channel{})) * ne / ni : -1;
+        }
+        char line[200];
+        std::snprintf(line, sizeof line, "design orders: %.3f at 532 nm, %.3f at 633 nm", power[0], power[1]);
+        check(std::abs(power[0] - 0.407) < 0.002 && std::abs(power[1] - 0.706) < 0.002, line);
     }
     std::remove(file.c_str());
     std::printf("%d failure(s)\n", failures);

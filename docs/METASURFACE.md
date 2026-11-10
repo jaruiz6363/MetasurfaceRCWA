@@ -295,12 +295,65 @@ is a next step.
 In Optiland the surface takes the channel as `channel=` (`examples/optiland`); `msquery` takes it
 as a last argument to `choice` and `zone`.
 
+## Choosing atoms for two targets
+
+A lens corrected for two wavelengths needs, at each point, one phase at the first wavelength and
+another at the second. With the same phase profile in optical path, they are φ(r)·λ₀/λ₁ and
+φ(r)·λ₀/λ₂, and each is needed only modulo 2π. The same holds for two channels at one wavelength,
+such as x and y. So `choose_pair` (`metasurface.hpp`; `ms_library.choose_pair`) takes two
+**targets**, each a wavelength and a channel. For each pair of target phases (ψ₁, ψ₂), 120 steps
+each, it picks the atom whose scaled amplitudes a₁ and a₂ minimize |a₁ − e^{iψ₁}|² + |a₂ − e^{iψ₂}|².
+It searches the same candidates as the one-target choice.
+
+This corrects the lens at the chosen wavelengths only: discrete lines, such as lasers or the
+primaries of a display. Light in between gets neither phase. Correcting a continuous band also
+needs the phase's slope with wavelength (the group delay). For the example lens that would take
+about 174 rad of extra phase from 532 to 700 nm between center and edge, far beyond any one
+layer of atoms. A broadband lens of this focal length would have to be about 0.2 mm across or
+smaller.
+
+**The design order.** Along the lens ψ₁ and ψ₂ wrap at different rates (their gradients are in the
+ratio λ₂/λ₁), so over any stretch the atoms run through every pair. The field at wavelength 1 is
+then a sum of orders c_mn e^{i(mψ₁ + nψ₂)}. The design order for target 1 is (1, 0), the average
+over every pair of J·e^{−iψ₁}; for target 2 it is (0, 1). `zone_average(L, pair, k)` returns it as
+a library, as the one-target zone average does. Orders such as (−4, 6), whose gradients nearly
+match the design order's, focus near it; they are weak and left out.
+
+**What atoms can do it.** A pillar's phase at 532 nm is tied to its phase at 633 nm, roughly in the
+ratio of the wavelengths. To reach every pair, the atoms need a wide spread of phase difference
+between the two wavelengths, and that grows with height. Design-order power at normal incidence,
+TiO₂ on glass, 300 nm square lattice, from the zone average (no sampling factor):
+
+| Atoms | Height | 532 + 633 nm | 532 + 700 nm | 633 + 700 nm |
+|---|---|---|---|---|
+| any, one wavelength alone | 700 nm | 0.95–0.98 | | |
+| posts | 700 nm | 0.41 / 0.71 | 0.42 / 0.67 | 0.49 / 0.38 |
+| rings | 700 nm | 0.50 / 0.70 | 0.54 / 0.77 | 0.42 / 0.52 |
+| crosses | 700 nm | 0.47 / 0.75 | 0.51 / 0.72 | 0.47 / 0.41 |
+| rings | 1000 nm | 0.70 / 0.84 | 0.78 / 0.86 | 0.58 / 0.54 |
+| rings | 1400 nm | 0.86 / 0.91 | 0.87 / 0.92 | 0.67 / 0.68 |
+| rings | 2000 nm | 0.94 / 0.96 | 0.93 / 0.96 | 0.74 / 0.83 |
+| rings, features ≥ 40 nm | 1400 nm | 0.74 / 0.88 | 0.80 / 0.87 | 0.62 / 0.58 |
+| rings, features ≥ 40 nm | 2000 nm | 0.89 / 0.93 | 0.90 / 0.95 | 0.68 / 0.77 |
+
+Each cell is the power at the first and the second wavelength. Rings: outer radius 60–145 nm,
+inner radius 0.1–0.8 of the outer. Crosses: arms 120–290 nm long and 40–120 nm wide. "Features" are
+the ring's wall, its hole and the gap to the next ring. Wavelengths close together are harder,
+since their phases are more alike. These choices take no account of fabrication: the full ring
+grid has walls 12 nm thick and gaps of 10 nm, and pillars 1.4–2 µm tall with 40 nm features are
+very high aspect ratios. A minimum feature in the choice itself, and the atoms' response at
+oblique incidence, are next.
+
+`msquery` answers `pair` and `pairzone` queries; `check_port.py` checks the port's choice for two
+targets and both design orders against it.
+
 ## Limits and next steps
 
 - **Supercells** are built of round posts only, so a library of other atoms uses the zone
   average, with or without the sampling factor.
-- **Choosing atoms of two phases at once**, such as an ellipse or a fin giving different phases
-  for x and y, needs a choice that matches two channels together.
+- **Two targets in a lens.** The choice and its design orders exist, but the Optiland surface
+  still takes one target: a phase that depends on wavelength, a minimum feature size, and taller
+  atoms at oblique incidence come next.
 - **Interpolating fin angles in a turning frame** (above).
 - **Light outside the design order** is dropped rather than traced, and coupling between
   neighboring zones is ignored. A full-wave check of a finished lens against the ray trace remains

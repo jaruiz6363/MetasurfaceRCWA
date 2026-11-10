@@ -87,8 +87,10 @@ each set by named parameters, with the symmetry their cells share stated in the 
 of meta-atoms for a phase and the zone average take any of them, for a stated polarization channel,
 so turned fins give a geometric phase; the Python port for Optiland does the same, with an example
 geometric-phase metalens. The supercells
-still take round posts. Next: supercells of any atom, and interpolating fin angles in a frame that
-turns with the fin.
+still take round posts. Atoms can also be chosen for two targets at once, two wavelengths or two
+channels, the start of lenses corrected for discrete wavelengths. Next: that choice in the Optiland
+surface, a minimum feature size, supercells of any atom, and interpolating fin angles in a frame
+that turns with the fin.
 
 ## License
 

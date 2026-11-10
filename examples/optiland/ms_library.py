@@ -354,16 +354,10 @@ def channel_amplitude(j: np.ndarray, channel) -> np.ndarray:
     return a
 
 
-def choose(L: Library, design_nm: float, channel: str = "y>y", bins: int = 3600) -> np.ndarray:
-    """THE CHOICE OF META-ATOMS. For each of `bins` target phases psi, the atom whose amplitude in
-    the design channel at normal incidence and the design wavelength, scaled so its square is the
-    power transmitted (a sqrt(n_exit / n_incident)), is nearest e^{i psi}; searching every
-    combination of the parameters on a grid finer than the library's (20 steps to an interval for
-    one parameter, 8 for more). Returns the atom's parameters per bin, [bins, parameters]."""
-    if L.supercell or not L.params:
-        raise ValueError("no choice of atoms from a supercell library")
-    ch = parse_channel(channel)
-    ni, ne = media(L, design_nm)
+def candidates(L: Library) -> np.ndarray:
+    """The atoms the choice searches: every combination of the parameters on a grid finer than the
+    library's (20 steps to an interval for one parameter, 8 for more), the last parameter fastest.
+    Returns [atoms, parameters]."""
     sub = 20 if len(L.params) == 1 else 8
     fine = []
     for g in L.params:
@@ -373,11 +367,29 @@ def choose(L: Library, design_nm: float, channel: str = "y>y", bins: int = 3600)
             for k in range(1 if last else sub):
                 f.append(g[i] + (0.0 if last else (g[i + 1] - g[i]) * k / sub))
         fine.append(f)
-    qs = np.array(list(itertools.product(*fine)))   # every combination, the last parameter fastest
-    j, ok = jones(L, design_nm, qs, 0.0, 0.0)
+    return np.array(list(itertools.product(*fine)))
+
+
+def amplitudes(L: Library, qs: np.ndarray, w_nm: float, channel: str) -> np.ndarray:
+    """The atoms' amplitudes in the channel at normal incidence and wavelength w_nm, scaled so the
+    square is the power transmitted (a sqrt(n_exit / n_incident))."""
+    ni, ne = media(L, w_nm)
+    j, ok = jones(L, w_nm, qs, 0.0, 0.0)
     if not ok.all():
-        raise ValueError("the design wavelength is not in the library")
-    ts = channel_amplitude(j, ch) * np.sqrt(ne / ni)
+        raise ValueError(f"the wavelength {w_nm:g} nm is not in the library")
+    return channel_amplitude(j, parse_channel(channel)) * np.sqrt(ne / ni)
+
+
+def choose(L: Library, design_nm: float, channel: str = "y>y", bins: int = 3600) -> np.ndarray:
+    """THE CHOICE OF META-ATOMS. For each of `bins` target phases psi, the atom whose amplitude in
+    the design channel at normal incidence and the design wavelength, scaled so its square is the
+    power transmitted (a sqrt(n_exit / n_incident)), is nearest e^{i psi}; searching every
+    combination of the parameters on a grid finer than the library's (20 steps to an interval for
+    one parameter, 8 for more). Returns the atom's parameters per bin, [bins, parameters]."""
+    if L.supercell or not L.params:
+        raise ValueError("no choice of atoms from a supercell library")
+    qs = candidates(L)
+    ts = amplitudes(L, qs, design_nm, channel)
     target = np.exp(2j * np.pi * (np.arange(bins) + 0.5) / bins)
     best = np.empty(bins, int)
     for start in range(0, bins, 64):   # in blocks, to keep [bins, atoms] small
@@ -399,14 +411,47 @@ def post_for(choice: np.ndarray, psi) -> np.ndarray:
     return atom_for(choice, psi)[..., 0]
 
 
-def zone_average(L: Library, choice: np.ndarray) -> Library:
+def choose_pair(L: Library, target_1, target_2, bins: int = 120) -> np.ndarray:
+    """THE CHOICE FOR TWO TARGETS, each (wavelength_nm, channel): for each pair of target phases
+    (psi_1, psi_2), `bins` steps each, the atom whose scaled amplitudes minimize
+    |a_1 - e^{i psi_1}|^2 + |a_2 - e^{i psi_2}|^2 among the candidates choose() searches
+    (metasurface.hpp, choose_pair). Returns [bins, bins, parameters], psi_2 fastest."""
+    if L.supercell or not L.params:
+        raise ValueError("no choice of atoms from a supercell library")
+    qs = candidates(L)
+    a1 = amplitudes(L, qs, target_1[0], target_1[1])
+    a2 = amplitudes(L, qs, target_2[0], target_2[1])
+    e = np.exp(2j * np.pi * (np.arange(bins) + 0.5) / bins)
+    best = np.empty((bins, bins), int)
+    for b1 in range(bins):
+        d1 = a1 - e[b1]
+        c1 = d1.real ** 2 + d1.imag ** 2
+        for start in range(0, bins, 16):   # in blocks, to keep [bins, atoms] small
+            d2 = a2[None, :] - e[start:start + 16, None]
+            best[b1, start:start + 16] = np.argmin(c1[None, :] + (d2.real ** 2 + d2.imag ** 2), axis=1)
+    return qs[best]
+
+
+def atom_for_pair(choice: np.ndarray, psi_1, psi_2) -> np.ndarray:
+    """The atom chosen for the target phases psi_1 and psi_2 (radians)."""
+    bins = choice.shape[0]
+
+    def b(psi):
+        u = np.fmod(np.asarray(psi, dtype=float) / (2 * np.pi), 1.0)
+        return np.minimum(bins - 1, (np.where(u < 0, u + 1, u) * bins).astype(int))
+    return choice[b(psi_1), b(psi_2)]
+
+
+def zone_average(L: Library, choice: np.ndarray, psis=None) -> Library:
     """THE ZONE AVERAGE: the design order of a 2 pi zone of the chosen atoms,
     c_1 = (1 / 2 pi) integral over psi of J(atom(psi)) e^{-i psi}, at each of the library's
     wavelengths, thetas and phis; the whole Jones matrix of the order, whatever the channel.
     Returned as a library of one parameter, 0, so jones() interpolates and folds it as it does the
-    atoms."""
+    atoms. In general, with `psis`, the average of J(choice[b]) e^{-i psis[b]} over b."""
     bins = choice.shape[0]
-    undo = np.exp(-2j * np.pi * (np.arange(bins) + 0.5) / bins) / bins
+    if psis is None:
+        psis = 2 * np.pi * (np.arange(bins) + 0.5) / bins
+    undo = np.exp(-1j * np.asarray(psis)) / bins
     Z = Library(hexagonal=L.hexagonal, atom=L.atom, names=L.names, turns=L.turns, mirror=L.mirror,
                 period=L.period, height=L.height, n_incident=L.n_incident, n_exit=L.n_exit,
                 wavelength=L.wavelength, params=[np.array([0.0])], theta=L.theta, phi=L.phi)
@@ -417,6 +462,17 @@ def zone_average(L: Library, choice: np.ndarray) -> Library:
                 j, _ = jones(L, L.wavelength[w], choice, L.theta[t], L.phi[p])
                 Z.data[w, 0, t, p] = np.sum(j * undo[:, None], axis=0)
     return Z
+
+
+def zone_average_pair(L: Library, choice: np.ndarray, target: int) -> Library:
+    """The design order for target 1 or 2 of a choice for two targets: the average over every pair
+    of J(atom(psi_1, psi_2)) e^{-i psi_target} (metasurface.hpp, zone_average)."""
+    if target not in (1, 2):
+        raise ValueError("the target is 1 or 2")
+    bins = choice.shape[0]
+    psi = 2 * np.pi * (np.arange(bins) + 0.5) / bins
+    p1, p2 = np.meshgrid(psi, psi, indexing="ij")
+    return zone_average(L, choice.reshape(bins * bins, -1), (p1 if target == 1 else p2).ravel())
 
 
 def sampling(posts_per_zone) -> np.ndarray:
