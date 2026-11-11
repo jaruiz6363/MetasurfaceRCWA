@@ -11,6 +11,9 @@ by engine/tools/library and engine/tools/supercell (their raw output, in the eng
   3. Supercells, a skew ray: where the zone is 3 posts wide, a ray 10 degrees from the normal and
      +-60 degrees from the grating vector leaves along the grating's order (1, 0) with that
      order's field, averaged over the zone's phase, solved at that very azimuth.
+  4. Several targets (600, 633 and 700 nm, chosen together): rays at each target leave along the
+     design wavelength's direction and add its path, carry the power of their own target's zone
+     average with the sampling loss of their zone width, and a ray at no target is vignetted.
 
     python check_optiland.py [engine build folder]   # default: engine/build/Release
 """
@@ -28,6 +31,7 @@ from optiland.materials import IdealMaterial
 from optiland.phase import RadialPhaseProfile
 from optiland.rays import PolarizedRays, RealRays
 
+import ms_library as ms
 from ms_optiland import add_metasurface
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -81,11 +85,11 @@ def bench(library: str, mode: str, a1: float, phase_only: bool = False):
     return o.surfaces[2]
 
 
-def through(surface, kind, x, y, d):
+def through(surface, kind, x, y, d, w_nm=LAMBDA_NM):
     """Rays at (x, y, 0) along the unit directions d (one per row), through the surface."""
     n = len(x)
     rays = kind(np.array(x, float), np.array(y, float), np.zeros(n), d[:, 0].copy(), d[:, 1].copy(),
-                d[:, 2].copy(), np.ones(n), np.full(n, LAMBDA_NM / 1000))
+                d[:, 2].copy(), np.ones(n), np.full(n, w_nm / 1000))
     return surface.interaction_model.interact_real_rays(rays)
 
 
@@ -177,6 +181,40 @@ def main() -> int:
     check(worst_dir < 1e-12, "supercells, skew ray: the direction of order (1, 0)", worst_dir)
     check(worst_field < 1e-9, "supercells, skew ray: the field of the engine's order (1, 0)", worst_field)
     print(f"3. supercells, skew ray at +-60 degrees: field {worst_field:.1e}, direction {worst_dir:.1e} from the engine's")
+
+    # 4. Several targets: every target deflects alike, and gets its own design order.
+    targets = (600.0, 633.0, 700.0)
+    cell = [c for c in CELL if not c.startswith("wavelengths=")]
+    run(library, cell + ["radii=0:180:10", "wavelengths=" + ",".join(f"{w:g}" for w in targets), "thetas=0", "phis=0",
+                         "orders=3", "out=colors.csv"], work)
+    colors = os.path.join(work, "colors.csv")
+    o = optic.Optic()
+    o.surfaces.add(index=0, thickness=np.inf)
+    o.surfaces.add(index=1, thickness=1.0, material=IdealMaterial(n=N_GLASS))
+    surface = add_metasurface(o, colors, LAMBDA_NM / 1000, [a1], 1.0, mode="sampled", index=2, thickness=1.0,
+                              material=IdealMaterial(n=1.0), targets=[w / 1000 for w in targets], bins=12)
+    o.surfaces.add(index=3)
+    x, y = rng.uniform(-0.4, 0.4, 20), rng.uniform(-0.4, 0.4, 20)
+    d = np.tile([0.0, 0.0, 1.0], (20, 1))
+    out = {w: through(surface, RealRays, x, y, d, w) for w in targets + (650.0,)}
+    worst_dir = max(float(np.max(np.abs(np.asarray(getattr(out[w], a)) - np.asarray(getattr(out[LAMBDA_NM], a)))))
+                    for w in targets for a in "LMN")
+    worst_path = max(float(np.max(np.abs(np.asarray(out[w].opd) - np.asarray(out[LAMBDA_NM].opd)))) for w in targets)
+    check(worst_dir < 1e-15, "targets: every target leaves along the design wavelength's direction", worst_dir)
+    check(worst_path < 1e-15, "targets: every target adds the design wavelength's path", worst_path)
+    L = ms.load(colors)
+    choice = ms.choose_targets(L, [(w, "y>y") for w in targets], 12)
+    g = 2 * abs(a1) * np.hypot(x, y)   # the gradient at the design wavelength, rad / mm
+    worst_T = 0.0
+    for k, w in enumerate(targets):
+        J, _ = ms.jones(ms.zone_average_targets(L, choice, k + 1), w, 0.0, 0.0, 0.0)
+        N = 2 * np.pi / (g * LAMBDA_NM / w) / (L.period * 1e-6)   # posts per zone at w
+        T = 0.5 * np.sum(np.abs(J) ** 2) * ms.sampling(N) ** 2 / N_GLASS   # exit n 1, cos 1
+        worst_T = max(worst_T, float(np.max(np.abs(np.asarray(out[w].i) - T))))
+    check(worst_T < 1e-12, "targets: each target's power is its zone average's, sampled", worst_T)
+    check(float(np.max(np.asarray(out[650.0].i))) == 0.0, "targets: a ray at no target is vignetted", 1.0)
+    print(f"4. three targets: direction {worst_dir:.1e} and path {worst_path:.1e} from the design wavelength's,"
+          f" power {worst_T:.1e} from each target's zone average")
 
     print(f"{checks} checks, {failures} failures")
     return 1 if failures else 0

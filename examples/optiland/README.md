@@ -11,6 +11,7 @@ gives the model.
 | `ms_optiland.py` | `MetasurfaceInteractionModel`, the surface, and `add_metasurface`, which puts one in a lens. |
 | `metalens.py` | An example lens, with what the metasurface does to it. |
 | `fin_metalens.py` | The same lens with turned fins: a geometric phase. |
+| `three_color_metalens.py` | A lens of stacked a-Si posts corrected at 750, 850 and 960 nm together. |
 | `check_port.py` | The port against `metasurface.hpp`, value by value, through `engine/tools/msquery`. |
 | `check_optiland.py` | The surface against Optiland's own phase surface and against the RCWA engine solved at each ray's angles. |
 
@@ -20,6 +21,7 @@ also need the engine built (see the repository's README): `msquery`, `library` a
 ```
 python metalens.py
 python fin_metalens.py
+python three_color_metalens.py
 python check_port.py [msquery] [more libraries .csv ...]
 python check_optiland.py
 ```
@@ -56,6 +58,16 @@ keep a linear polarization, and `"x+iy>x-iy"` or `"x-iy>x+iy"` for fins giving a
 For those, the design order carries only the converted light, so in an unpolarized trace a little
 under half the power, and in a polarized trace the field of the right circular polarization.
 See [Choosing meta-atoms](../../docs/METASURFACE.md#choosing-meta-atoms).
+
+**Several wavelengths at once.** With `targets=[0.75, 0.85, 0.96]` (micrometers, or
+`(wavelength, channel)` pairs), the atoms at each site are chosen for all the targets together
+(`ms_library.choose_targets`, `bins` steps of each target phase). The phase is then each target's
+own: `add_metasurface` takes the coefficients as the phase at `design_um` and scales it as
+1 / wavelength, the phase of one fixed optical path, so every target focuses where the design
+wavelength does. A ray at a target wavelength gets that target's zone average, the design order
+averaged over every combination of target phases; a ray at any other wavelength is vignetted.
+`mode` is then `"sampled"` or `"continuous"`. See
+[Stacked layers for three wavelengths](../../docs/METASURFACE.md#stacked-layers-for-three-wavelengths).
 
 **How it fits into Optiland.** Optiland's phase surface already deflects each ray by the phase
 gradient and adds the phase to its path. `MetasurfaceInteractionModel` keeps that and replaces the
@@ -168,3 +180,42 @@ incidence, to 0.69 at 6°.
 
 **Focus against wavelength.** A fixed phase bends longer wavelengths more, so the focal length
 goes as 1/λ: 2.39 mm at 532 nm and 1.80 mm at 700 nm. The posts' lens has the same shift.
+
+## The three-wavelength example
+
+`three_color_metalens.py` is a lens corrected at 750, 850 and 960 nm together, from the stacked
+a-Si library (`examples/libraries/asi_stack_nir.csv`). Each site has two posts, one above the other,
+500 and 1100 nm tall with a 720 nm spacer, in oxide, in a 400 nm square lattice. The two radii are
+chosen together for all three wavelengths. The lens is on the back of a 0.5 mm fused silica plate
+under a 5 µm oxide cladding; its focal length is 2 mm in air and its aperture 1 mm, so NA 0.24. For
+comparison it also traces the same posts chosen at 850 nm alone. The library is at normal
+incidence only, so only the axis is traced. The choice for three targets takes about two minutes.
+It prints:
+
+```
+chosen for   nm  efficiency   focus   spot  at 2 mm
+three       750       0.536   2.000   0.00     0.00
+three       850       0.668   2.000   0.00     0.00
+three       960       0.776   2.000   0.00     0.00
+850 only    750       0.075   2.277   0.56    42.71
+850 only    850       0.955   2.000   0.00     0.00
+850 only    960       0.687   1.760   0.71    47.71
+```
+
+The efficiency is the share of the light that reaches the focus, averaged over the pupil. The focus
+is measured from the top of the cladding, in mm, and the spot is the RMS radius in µm at that focus
+and at 2 mm.
+
+**One focus for three wavelengths.** Chosen for all three, the posts give each wavelength its own
+phase, so all three focus at 2.000 mm. Chosen at 850 nm alone, the phase is the same at every
+wavelength and the focus moves as 1 / λ, to 2.28 mm at 750 nm and 1.76 mm at 960 nm. In the
+2 mm plane those two are blurred to 43 and 48 µm RMS.
+
+**What the correction costs.** At 850 nm, posts chosen for that wavelength alone send 0.955 of the
+light to the focus, against 0.668 when they must serve all three. The rest goes into other orders
+and spreads over the image as haze. The corrected lens sends 0.54 to 0.78 to the focus. That is the
+design order averaged over every combination of the three target phases (0.551 / 0.683 / 0.790),
+less 0.015 for the sampling loss of the narrow zones at the edge (3.1 µm, 7.8 posts, at 750 nm).
+The lens's own combinations of phases, sampled along a radius, give 0.57 / 0.69 / 0.79 before
+that loss, within 0.02 of the average. Away from its own wavelength, the lens chosen at 850 nm
+does poorly at 750 nm (0.075), where its posts are near resonances.

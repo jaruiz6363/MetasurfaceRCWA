@@ -531,3 +531,14 @@ def cached_choice(path: str, design_nm: float, channel: str = "y>y") -> np.ndarr
 @lru_cache(maxsize=None)
 def cached_zones(path: str, design_nm: float, channel: str = "y>y") -> Library:
     return zone_average(cached_library(path), cached_choice(path, design_nm, channel))
+
+
+# The same for several targets, a tuple of (wavelength_nm, channel).
+@lru_cache(maxsize=None)
+def cached_targets_choice(path: str, targets: tuple, bins: int) -> np.ndarray:
+    return choose_targets(cached_library(path), list(targets), bins)
+
+
+@lru_cache(maxsize=None)
+def cached_targets_zones(path: str, targets: tuple, bins: int, target: int) -> Library:
+    return zone_average_targets(cached_library(path), cached_targets_choice(path, targets, bins), target)

@@ -443,16 +443,24 @@ layers have corrected three (Aieta et al., Science 2015; Khorasaninejad et al., 
 Baek et al., Photon. Res. 2022, interleaved). Two stacked dielectric layers with both radii chosen
 together for three wavelengths did not turn up in a few searches, which is not a full review.
 
-**Open:** the stack at oblique incidence (off-axis fields; a library over angles takes hours), a
-measured a-Si index, and a lens traced in Optiland at three wavelengths.
+**A lens traced in Optiland.** The Optiland surface takes the targets as `targets=` and gives each
+its own phase, scaled as 1 / λ (`examples/optiland/three_color_metalens.py`). A lens 1 mm across
+with f = 2 mm in air (NA 0.24), on axis, focuses all three wavelengths at 2.000 mm and sends
+0.54 / 0.67 / 0.78 of the light there, the design orders less the sampling loss of the edge zones.
+The same posts chosen at 850 nm alone send 0.955 there at 850 nm, but focus 750 nm at 2.28 mm and
+960 nm at 1.76 mm, blurred to 43 and 48 µm RMS in the 2 mm plane.
+
+**Open:** the stack at oblique incidence (off-axis fields; a library over angles takes hours), and a
+measured a-Si index.
 
 ## Limits and next steps
 
 - **Supercells** are built of round posts only, so a library of other atoms uses the zone
   average, with or without the sampling factor.
-- **Several targets in a lens.** The choice and its design orders exist for any number of
-  targets, but the Optiland surface still takes one: a phase that depends on wavelength, a minimum
-  feature size in the choice itself, and the stack at oblique incidence come next.
+- **Several targets in a lens.** The choice, its design orders and the Optiland surface take any
+  number of targets. Each target's efficiency is the design order averaged over every combination
+  of target phases, not the lens's own combinations (within 0.02 for the example). A minimum
+  feature size in the choice itself and the stack at oblique incidence come next.
 - **Interpolating fin angles in a turning frame** (above).
 - **Light outside the design order** is dropped rather than traced, and coupling between
   neighboring zones is ignored. A full-wave check of a finished lens against the ray trace remains

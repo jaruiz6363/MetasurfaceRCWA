@@ -22,6 +22,12 @@ The posts stand on the medium before the surface, as the library has them (its "
 medium), and the rays must cross towards +z; others are vignetted, as are rays steeper than the
 library's largest theta or outside its wavelengths.
 
+SEVERAL TARGETS. With `targets`, a list of wavelengths (and channels), the atoms are chosen for all
+of them together (ms_library.choose_targets), and a ray at one of those wavelengths gets that
+target's design order; rays at other wavelengths are vignetted. The phase must then be each
+target's own: add_metasurface makes it scale as 1 / wavelength (WavelengthScaledPhase), so every
+target focuses where the design wavelength does.
+
 NumPy backend only.
 """
 
@@ -33,6 +39,7 @@ import numpy as np
 from optiland import backend as be
 from optiland.interactions.phase_interaction_model import PhaseInteractionModel
 from optiland.phase import RadialPhaseProfile
+from optiland.phase.base import BasePhaseProfile
 from optiland.rays import PolarizedRays
 
 import ms_library as ms
@@ -64,6 +71,48 @@ def _rotate(a: np.ndarray, b: np.ndarray, e: np.ndarray) -> np.ndarray:
     return np.where(s < 1e-15, e, out)
 
 
+class WavelengthScaledPhase(BasePhaseProfile):
+    """A phase profile given at one wavelength and scaled as 1 / wavelength: the phase of a fixed
+    optical path, phi(x, y, w) = profile(x, y) * reference_um / w, so it deflects every wavelength
+    alike. What a metasurface corrected at several wavelengths gives each of them."""
+
+    phase_type = "wavelength_scaled"
+
+    def __init__(self, profile: BasePhaseProfile, reference_um: float):
+        super().__init__()
+        self.profile = profile
+        self.reference_um = float(reference_um)
+
+    def get_phase(self, x, y, wavelength=None):
+        return self.profile.get_phase(x, y, wavelength) * (self.reference_um / wavelength)
+
+    def get_gradient(self, x, y, wavelength=None):
+        scale = self.reference_um / wavelength
+        return tuple(g * scale for g in self.profile.get_gradient(x, y, wavelength))
+
+    def get_paraxial_gradient(self, y, wavelength=None):
+        return self.profile.get_paraxial_gradient(y, wavelength) * (self.reference_um / wavelength)
+
+    def to_dict(self) -> dict:
+        data = super().to_dict()
+        data.update({"profile": self.profile.to_dict(), "reference_um": self.reference_um})
+        return data
+
+    @classmethod
+    def from_dict(cls, data: dict) -> WavelengthScaledPhase:
+        return cls(BasePhaseProfile.from_dict(data["profile"]), data["reference_um"])
+
+
+def _parse_targets(targets) -> tuple:
+    """Targets as ((wavelength_nm, channel), ...), from wavelengths in micrometers or
+    (wavelength_um, channel) pairs."""
+    out = []
+    for t in targets:
+        w, ch = (t, "y>y") if np.isscalar(t) else t
+        out.append((round(float(w) * 1000, 6), ms.parse_channel(ch)[2]))
+    return tuple(out)
+
+
 class MetasurfaceInteractionModel(PhaseInteractionModel):
     """The design order of a metasurface of meta-atoms, for a phase profile on a plane.
 
@@ -83,12 +132,17 @@ class MetasurfaceInteractionModel(PhaseInteractionModel):
         offset: Added to the design phase in choosing the atoms (radians).
         lattice_azimuth: The lattice's x axis from the surface's local x (degrees).
         supercells: The supercell library; by default the one beside `library`.
+        targets: Several wavelengths to correct together, in micrometers, or (wavelength, channel)
+            pairs; then `design_um` and `channel` are not used, and the mode is "sampled" or
+            "continuous", with each target's zone average (ms_library.zone_average_targets).
+        bins: With targets, the steps of each target phase in the choice (bins^K cells).
     """
 
     interaction_type = "metasurface"
 
     def __init__(self, parent_surface, phase_profile, is_reflective=False, library="", design_um=0.633,
-                 mode="supercell", channel="y>y", offset=0.0, lattice_azimuth=0.0, supercells=None, **kwargs):
+                 mode="supercell", channel="y>y", offset=0.0, lattice_azimuth=0.0, supercells=None,
+                 targets=None, bins=36, **kwargs):
         if is_reflective:
             raise ValueError("a metasurface here transmits only")
         if mode not in MODES:
@@ -102,7 +156,15 @@ class MetasurfaceInteractionModel(PhaseInteractionModel):
         self.offset = float(offset)
         self.lattice_azimuth = float(lattice_azimuth)
         self.supercells = os.path.abspath(supercells or supercells_beside(library))
+        self.targets = _parse_targets(targets) if targets else ()
+        self.bins = int(bins)
         lib = ms.cached_library(self.library)   # fail now, not mid-trace
+        if self.targets:
+            if mode not in ("sampled", "continuous"):
+                raise ValueError('with several targets the mode is "sampled" or "continuous"')
+            outside = [w for w, _ in self.targets if not lib.wavelength[0] <= w <= lib.wavelength[-1]]
+            if outside:
+                raise ValueError(f"targets outside the library's wavelengths: {outside} nm")
         if mode == "supercell":
             if lib.atom != "post":
                 raise ValueError(f"supercells are of round posts only; this library is of {lib.atom}s")
@@ -136,7 +198,6 @@ class MetasurfaceInteractionModel(PhaseInteractionModel):
         """For each ray, the fields leaving for unit s in (vs) and p in (vp), the incident s and p,
         the unpolarized power transmitted, and whether the ray passes."""
         lib = ms.cached_library(self.library)
-        choice = ms.cached_choice(self.library, self.design_um * 1000, self.channel)
         w = w_um * 1000.0
         n = x.size
         a = np.radians(self.lattice_azimuth)
@@ -168,6 +229,7 @@ class MetasurfaceInteractionModel(PhaseInteractionModel):
         vp = np.zeros((n, 3), complex)
         if self.mode == "local":
             phase = be.to_numpy(self.phase_profile.get_phase(be.array(x), be.array(y), be.array(w_um)))
+            choice = ms.cached_choice(self.library, self.design_um * 1000, self.channel)
             J, good = ms.jones(lib, w, ms.atom_for(choice, phase + self.offset), theta, azimuth)
             ok &= good
             vs, vp = from_lattice(J * np.exp(-1j * (phase + self.offset))[:, None])
@@ -188,8 +250,7 @@ class MetasurfaceInteractionModel(PhaseInteractionModel):
             # The zone average: "sampled" and "continuous", and "supercell" beyond its widest zone.
             zone = ~use_sc | (u < umin)
             if zone.any():
-                Z = ms.cached_zones(self.library, self.design_um * 1000, self.channel)
-                J, good = ms.jones(Z, w, 0.0, theta, azimuth)
+                J, good = self._zone_jones(w, theta, azimuth)
                 ok &= good | ~zone
                 if self.mode == "sampled":
                     J = J * np.where(gn > 0, ms.sampling(N), 1.0)[:, None]
@@ -220,8 +281,24 @@ class MetasurfaceInteractionModel(PhaseInteractionModel):
         T = 0.5 * (np.sum(np.abs(vs) ** 2, 1) + np.sum(np.abs(vp) ** 2, 1)) * ne * cout / (ni * cin)
         return vs, vp, s, pin, np.where(ok, T, 0.0), ok
 
+    def _zone_jones(self, w, theta, azimuth):
+        """The zone average's Jones matrix for each ray: the design wavelength's, or with several
+        targets, that of the target at the ray's wavelength (at none: not ok)."""
+        if not self.targets:
+            Z = ms.cached_zones(self.library, self.design_um * 1000, self.channel)
+            return ms.jones(Z, w, 0.0, theta, azimuth)
+        J = np.zeros((w.size, 4), complex)
+        good = np.zeros(w.size, bool)
+        for k, (wk, _) in enumerate(self.targets):
+            at = np.abs(w - wk) < 1e-3
+            if at.any():
+                Z = ms.cached_targets_zones(self.library, self.targets, self.bins, k + 1)
+                J[at], good[at] = ms.jones(Z, w[at], 0.0, theta[at], azimuth[at])
+        return J, good
+
     def to_dict(self) -> dict:
         data = super().to_dict()
+        data.update({"targets": [list(t) for t in self.targets], "bins": self.bins})
         data.update({"library": self.library, "design_um": self.design_um, "mode": self.mode,
                      "channel": self.channel, "offset": self.offset, "lattice_azimuth": self.lattice_azimuth,
                      "supercells": self.supercells})
@@ -230,17 +307,23 @@ class MetasurfaceInteractionModel(PhaseInteractionModel):
 
 def add_metasurface(optic, library: str, design_um: float, coefficients, norm_radius: float,
                     mode: str = "supercell", channel: str = "y>y", offset: float = 0.0,
-                    lattice_azimuth: float = 0.0, supercells: str | None = None, **surface):
+                    lattice_azimuth: float = 0.0, supercells: str | None = None, targets=None,
+                    bins: int = 36, **surface):
     """Adds a plane metasurface to `optic` (keywords as Optic.surfaces.add: index, thickness,
     material, is_stop, ...). Its design phase is phi = sum A_i rho^(2i) radians, rho = r /
     norm_radius, coefficients = [A_1, A_2, ...]: a diffractive surface's usual form, diffraction
-    order 1 (negative A_1 focuses). Returns the surface."""
+    order 1 (negative A_1 focuses). With `targets` (MetasurfaceInteractionModel), phi is the phase
+    at design_um, scaled as 1 / wavelength for each target. Returns the surface."""
     radial = [a / norm_radius ** (2 * (i + 1)) for i, a in enumerate(coefficients)]
-    optic.surfaces.add(phase_profile=RadialPhaseProfile(coefficients=radial), **surface)
+    profile = RadialPhaseProfile(coefficients=radial)
+    if targets:
+        profile = WavelengthScaledPhase(profile, design_um)
+    optic.surfaces.add(phase_profile=profile, **surface)
     index = surface.get("index", len(optic.surfaces) - 1)
     target = optic.surfaces[index]
     target.interaction_model = MetasurfaceInteractionModel(
         target, target.interaction_model.phase_profile, False, library=library, design_um=design_um,
-        mode=mode, channel=channel, offset=offset, lattice_azimuth=lattice_azimuth, supercells=supercells)
+        mode=mode, channel=channel, offset=offset, lattice_azimuth=lattice_azimuth, supercells=supercells,
+        targets=targets, bins=bins)
     target.interaction_model.parent_surface = target
     return target

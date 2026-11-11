@@ -524,8 +524,12 @@ frame code: Optiland's own phase surface, and the engine solved at each ray's ow
 | One post at the vertex, s and p in, θ = 0, 10, 20° in the glass, φ = 0, 15, 30, 45° and 75, 105, −15, 195° (folded by the lattice): the field after the surface, polarized trace, against the engine's zero order at that azimuth | 4.6 × 10⁻¹⁶ |
 | The same, unpolarized trace: the ray's intensity against the engine's transmitted power | 9.4 × 10⁻¹¹ (the file's 10 digits) |
 | Supercells, a ray where the zone is 3 posts wide, 10° in the glass and ±60° from the grating vector: direction and field against the engine's order (1, 0) at that azimuth | 0 and 2.4 × 10⁻¹⁶ |
+| Three targets, 600, 633 and 700 nm chosen together, 20 rays: direction and path at each target against the design wavelength's | 2.2 × 10⁻¹⁶ and 6.9 × 10⁻¹⁸ |
+| The same: each ray's power against its own target's zone average, with the sampling loss of its zone width at that wavelength | 1.7 × 10⁻¹⁶ |
+| The same: a ray at 650 nm, no target, is vignetted | exactly |
 
-Both run on Optiland 0.6.2 and on its main branch of 2026-11-08. (2026-11-09.)
+Both run on Optiland 0.6.2 and on its main branch of 2026-11-08. (2026-11-09; the three
+targets 2026-11-10.)
 
 ## The C interface (`engine/tests/c_api.c`)
 
