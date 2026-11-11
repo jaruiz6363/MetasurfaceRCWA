@@ -252,6 +252,48 @@ This corrects only the chosen wavelengths, not a continuous band. A continuous b
 right phase at every wavelength in between, which a lens wider than a fraction of a millimeter
 cannot get from one layer of posts.
 
+## 7. One lens, many field angles
+
+A camera lens images many field points at once: light from straight ahead, and light arriving
+tilted by up to the half field of view. Yet the lens has only one set of posts. So how can one
+layout serve every field?
+
+**What is fixed, and what is chosen once.** All posts are etched together from one film, so they
+share one **height** (for a stack, one height per layer). The height is a property of the whole
+lens, chosen before the layout. It sets what the posts can do at all: whether their delays cover a
+full 2π, and how well they can serve several wavelengths at once. Then the **layout**, which post
+width goes at each site, is chosen once, from each post's response at normal incidence and the
+design wavelength. Neither is chosen per field. There is nothing to choose per field: every field
+passes through the same posts.
+
+**What changes with field.** Tilted light passes through a post differently. Its delay and
+transmission change somewhat with the angle of incidence θ and with the direction of the tilt φ,
+and s- and p-polarized light start to differ. So at an off-axis field the same posts give a
+slightly different phase and less light in the design order. Two things soften this:
+
+- **Direction comes from the zones.** By the generalized Snell's law above, the bend comes from the
+  phase gradient across many posts, so off-axis rays still go roughly where a diffractive surface
+  would send them. The posts' angle dependence mostly changes how much light follows, and adds a
+  small extra phase.
+- **Short, high-index posts guide light strongly**, so they tend to care less about the angle at which it
+  enters. That is one reason to prefer the lowest height that does the job.
+
+**How the ray trace handles it.** This is why the libraries here are solved not only at normal
+incidence but over angles (θ and φ). The layout is chosen at normal incidence, but when a ray
+from any field hits the lens, the ray tracer looks up the design order at that ray's own angle,
+wavelength and polarization. So the image at every field includes what the fixed posts actually
+do there: dimmer, polarization-dependent and slightly aberrated off axis, instead of a
+phase-only surface's ideal answer.
+
+**So how is the height picked for a wide-field lens?** In practice it is a trade, judged over the
+fields: generate libraries at a few candidate heights, over the angles the lens will see, and
+compare the lens's efficiency and image quality at the edge of the field as well as on axis. The
+choice of atoms itself could also weigh several angles (pick, at each site, the post that is best
+on average over the angles that site receives), or the lens design could limit those angles, for
+example with an aperture stop in front of the metasurface, as in published wide-angle metalens
+doublets. Neither is in this repository yet: the choice uses normal incidence, and the
+three-wavelength stack has so far been studied only at normal incidence.
+
 ## Glossary
 
 - **Phase delay (φ):** how far, in radians, light passing through a point lags behind light that
