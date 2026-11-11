@@ -17,6 +17,9 @@ tracing built on it.
   the open-source Python ray tracer. [docs/METASURFACE.md](docs/METASURFACE.md) describes the model
   and its results.
 
+New to metasurfaces or RCWA? [docs/TUTORIAL.md](docs/TUTORIAL.md) explains from the ground up how a
+solver for periodic structures can design a lens that is not periodic.
+
 The solver is checked against closed forms, S4 (RCWA), MEEP (FDTD) and published results; see
 [docs/CHECKS.md](docs/CHECKS.md).
 
@@ -56,12 +59,12 @@ Python.
 | `engine/tools/` | `library` builds metasurface libraries of any meta-atom (posts, holes, rings, squares, crosses, fins, ellipses); `supercell` builds supercell libraries; `stacked` compares stacked post layers with single layers; `msquery` answers lookups, for checking ports. |
 | `engine/tests/` | The checks run by `ctest`. |
 | `examples/python/` | The shared library from Python through `ctypes`: a coating, a grating and a post library. |
-| `examples/libraries/` | Example libraries: TiO₂ posts, their supercells and turned fins, 300 nm lattice, 532, 633 and 700 nm. |
+| `examples/libraries/` | Example libraries: TiO₂ posts, their supercells and turned fins, 300 nm lattice, 532, 633 and 700 nm; stacked amorphous-silicon posts, 750, 850 and 960 nm. |
 | `examples/optiland/` | The metasurface surface in Optiland, with an example metalens and its checks. |
 | `fdtd/` | MEEP scripts for the reference results. |
 | `references/` | Published numbers digitized for the checks, and S4 scripts. |
 | `tools/wsl/` | Setup of the reference solvers (MEEP, S4) in WSL, and their smoke test. |
-| `docs/` | [RCWA.md](docs/RCWA.md), [BUILDING.md](docs/BUILDING.md), [METASURFACE.md](docs/METASURFACE.md), [CHECKS.md](docs/CHECKS.md), [PRIOR_ART.md](docs/PRIOR_ART.md), [READING.md](docs/READING.md). |
+| `docs/` | [TUTORIAL.md](docs/TUTORIAL.md), [RCWA.md](docs/RCWA.md), [BUILDING.md](docs/BUILDING.md), [METASURFACE.md](docs/METASURFACE.md), [CHECKS.md](docs/CHECKS.md), [PRIOR_ART.md](docs/PRIOR_ART.md), [READING.md](docs/READING.md). |
 
 ## Reference solvers
 
@@ -82,13 +85,14 @@ reference results are committed, so they are needed only to rerun those comparis
 
 The solver covers isotropic materials and shapes made of rectangles and ellipses at any angle,
 circles, polygons, and shapes nested inside others (rings, hollow and core–shell posts). Metasurface
-libraries can be made of seven meta-atoms (posts, holes, rings, squares, crosses, fins, ellipses),
+libraries can be made of eight meta-atoms (posts, holes, rings, squares, crosses, fins, ellipses, and
+two stacked layers of posts),
 each set by named parameters, with the symmetry their cells share stated in the file. The choice
 of meta-atoms for a phase and the zone average take any of them, for a stated polarization channel,
 so turned fins give a geometric phase; the Python port for Optiland does the same, with an example
 geometric-phase metalens. The supercells
-still take round posts. Atoms can also be chosen for two targets at once, two wavelengths or two
-channels, the start of lenses corrected for discrete wavelengths. Next: that choice in the Optiland
+still take round posts. Atoms can also be chosen for two or more targets at once (wavelengths or
+channels), the start of lenses corrected for discrete wavelengths. Next: that choice in the Optiland
 surface, a minimum feature size, supercells of any atom, and interpolating fin angles in a frame
 that turns with the fin.
 

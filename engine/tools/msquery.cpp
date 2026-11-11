@@ -8,6 +8,9 @@
 //   pair <library> <w1> <channel1> <w2> <channel2>              the choice for two targets: the atom of every pair of bins
 //   pairzone <library> <w1> <channel1> <w2> <channel2> <k> <wavelength> <theta> <phi>
 //                                                               its design order for target k (1 or 2), or "none"
+//   targets <library> <bins> <w1:channel1,w2:channel2,...>      the choice for any number of targets, bins steps each
+//   targetzone <library> <bins> <w1:channel1,...> <k> <wavelength> <theta> <phi>
+//                                                               its design order for target k (1 to K), or "none"
 //   media <library> <wavelength>                                n_incident n_exit
 //
 // q is the atom's parameters, comma separated (a post's radius alone). The channel is as
@@ -108,6 +111,41 @@ int main() {
                 double w, t, p;
                 in >> k >> w >> t >> p;
                 const auto zones = cache.pair_zones(lib, t1, t2, k);
+                ms::Jones j;
+                if (zones->error.empty() && ms::jones(*zones, w, 0.0, t, p, &j)) print_jones(j);
+                else std::printf("none\n");
+            }
+        } else if (what == "targets" || what == "targetzone") {
+            int bins;
+            std::string list;
+            in >> bins >> list;
+            std::vector<ms::Target> targets;
+            std::stringstream items(list);
+            std::string item;
+            while (std::getline(items, item, ',')) {
+                const auto colon = item.find(':');
+                ms::Target t;
+                t.wavelength_nm = std::stod(item.substr(0, colon));
+                if (colon != std::string::npos && !ms::parse_channel(item.substr(colon + 1), &t.channel)) {
+                    std::fprintf(stderr, "not a channel: %s\n", item.c_str());
+                    return 1;
+                }
+                targets.push_back(t);
+            }
+            if (what == "targets") {
+                const auto c = cache.targets_choice(lib, targets, bins);
+                bool first = true;
+                for (const auto& q : c->atoms)
+                    for (double x : q) {
+                        std::printf("%s%.17g", first ? "" : " ", x);
+                        first = false;
+                    }
+                std::printf("\n");
+            } else {
+                int k;
+                double w, t, p;
+                in >> k >> w >> t >> p;
+                const auto zones = cache.targets_zones(lib, targets, bins, k);
                 ms::Jones j;
                 if (zones->error.empty() && ms::jones(*zones, w, 0.0, t, p, &j)) print_jones(j);
                 else std::printf("none\n");

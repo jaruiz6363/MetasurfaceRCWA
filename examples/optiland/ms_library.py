@@ -416,20 +416,42 @@ def choose_pair(L: Library, target_1, target_2, bins: int = 120) -> np.ndarray:
     (psi_1, psi_2), `bins` steps each, the atom whose scaled amplitudes minimize
     |a_1 - e^{i psi_1}|^2 + |a_2 - e^{i psi_2}|^2 among the candidates choose() searches
     (metasurface.hpp, choose_pair). Returns [bins, bins, parameters], psi_2 fastest."""
+    return choose_targets(L, [target_1, target_2], bins)
+
+
+def choose_targets(L: Library, targets, bins: int) -> np.ndarray:
+    """THE CHOICE FOR ANY NUMBER OF TARGETS, each (wavelength_nm, channel): for each combination of
+    target phases, `bins` steps each, the atom whose scaled amplitudes minimize
+    |a_1 - e^{i psi_1}|^2 + ... + |a_K - e^{i psi_K}|^2 among the candidates choose() searches
+    (metasurface.hpp, choose_targets). Returns [bins, ..., bins, parameters], the last target's
+    phase fastest."""
     if L.supercell or not L.params:
         raise ValueError("no choice of atoms from a supercell library")
+    K = len(targets)
     qs = candidates(L)
-    a1 = amplitudes(L, qs, target_1[0], target_1[1])
-    a2 = amplitudes(L, qs, target_2[0], target_2[1])
+    a = [amplitudes(L, qs, w, ch) for w, ch in targets]
     e = np.exp(2j * np.pi * (np.arange(bins) + 0.5) / bins)
-    best = np.empty((bins, bins), int)
-    for b1 in range(bins):
-        d1 = a1 - e[b1]
-        c1 = d1.real ** 2 + d1.imag ** 2
+    best = np.empty((bins ** (K - 1), bins), int)
+    for o in range(bins ** (K - 1)):
+        digits = np.unravel_index(o, (bins,) * (K - 1)) if K > 1 else ()
+        head = np.zeros(qs.shape[0])   # the cost of every target but the last, summed in order
+        for k in range(K - 1):
+            d = a[k] - e[digits[k]]
+            head = head + (d.real ** 2 + d.imag ** 2)
         for start in range(0, bins, 16):   # in blocks, to keep [bins, atoms] small
-            d2 = a2[None, :] - e[start:start + 16, None]
-            best[b1, start:start + 16] = np.argmin(c1[None, :] + (d2.real ** 2 + d2.imag ** 2), axis=1)
-    return qs[best]
+            d = a[K - 1][None, :] - e[start:start + 16, None]
+            best[o, start:start + 16] = np.argmin(head[None, :] + (d.real ** 2 + d.imag ** 2), axis=1)
+    return qs[best.reshape((bins,) * K)]
+
+
+def atom_for_targets(choice: np.ndarray, psis) -> np.ndarray:
+    """The atom chosen for the target phases psis (radians), one per target."""
+    bins = choice.shape[0]
+
+    def b(psi):
+        u = np.fmod(np.asarray(psi, dtype=float) / (2 * np.pi), 1.0)
+        return np.minimum(bins - 1, (np.where(u < 0, u + 1, u) * bins).astype(int))
+    return choice[tuple(b(p) for p in psis)]
 
 
 def atom_for_pair(choice: np.ndarray, psi_1, psi_2) -> np.ndarray:
@@ -469,10 +491,19 @@ def zone_average_pair(L: Library, choice: np.ndarray, target: int) -> Library:
     of J(atom(psi_1, psi_2)) e^{-i psi_target} (metasurface.hpp, zone_average)."""
     if target not in (1, 2):
         raise ValueError("the target is 1 or 2")
+    return zone_average_targets(L, choice, target)
+
+
+def zone_average_targets(L: Library, choice: np.ndarray, target: int) -> Library:
+    """The design order for target k (1 to K) of a choice for K targets: the average over every
+    cell of J(atom) e^{-i psi_k} (metasurface.hpp, zone_average)."""
+    K = choice.ndim - 1
+    if not 1 <= target <= K:
+        raise ValueError(f"the target is 1 to {K}")
     bins = choice.shape[0]
     psi = 2 * np.pi * (np.arange(bins) + 0.5) / bins
-    p1, p2 = np.meshgrid(psi, psi, indexing="ij")
-    return zone_average(L, choice.reshape(bins * bins, -1), (p1 if target == 1 else p2).ravel())
+    grids = np.meshgrid(*([psi] * K), indexing="ij")
+    return zone_average(L, choice.reshape(bins ** K, -1), grids[target - 1].ravel())
 
 
 def sampling(posts_per_zone) -> np.ndarray:

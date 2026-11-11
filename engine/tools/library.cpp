@@ -1,14 +1,17 @@
 // A metasurface library: the zero-order transmission of a lattice of meta-atoms (round posts,
-// holes, rings, squares, crosses, fins, ellipses; engine/include/metasurface/atoms.hpp), as a
+// holes, rings, squares, crosses, fins, ellipses, stacks; engine/include/metasurface/atoms.hpp), as a
 // function of the atom's parameters and the wavelength. The atoms stand on the substrate, in the
-// top medium; light comes from the substrate, as in a metalens, or from the top.
+// top medium; light comes from the substrate, as in a metalens, or from the top. A stack is two
+// layers of round posts in the top medium (a cladding), one above the other with a spacer between.
 //
 //   library key=value ...
-//     atom=post (or hole, ring, square, cross, fin, ellipse)
+//     atom=post (or hole, ring, square, cross, fin, ellipse, stack)
 //     the atom's parameters, each a list or from:to:step, e.g. radius=0:180:5, or for a fin
 //     length=200 width=40:120:20 angle=0:180:15 (angle defaults to 0); radii= is radius=
 //     period=400 height=600 post=2.4 substrate=1.46 top=1   lengths in nm; indices n or n+ki
 //       (post= is the atom's material, whatever the atom)
+//     a stack: radius1= and radius2= the posts of the first layer (on the substrate) and of the
+//       second, height= and height2= their heights, spacer= the top medium between them
 //     lattice=square | hexagonal   from=substrate | top   rule=normal-vector | laurent
 //     wavelengths=633[,532,...]   orders=8 (harmonics -8..8 by -8..8)   threads=0 (all)
 //     thetas=0:30:5 phis=0,15,30,45   angles in degrees: the angle mode, below   out=library.csv
@@ -97,7 +100,7 @@ std::vector<rcwa::cd> parse_indices(const std::string& s, size_t wavelengths) {
 int main(int argc, char** argv) {
     std::map<std::string, std::string> arg{{"atom", "post"}, {"period", "400"}, {"height", "600"}, {"post", "2.4"},
                                            {"substrate", "1.46"}, {"top", "1"}, {"wavelengths", "633"},
-                                           {"radii", ""}, {"orders", "8"}, {"threads", "0"},
+                                           {"radii", ""}, {"height2", ""}, {"spacer", ""}, {"orders", "8"}, {"threads", "0"},
                                            {"lattice", "square"}, {"from", "substrate"},
                                            {"rule", "normal-vector"}, {"thetas", ""}, {"phis", "0"},
                                            {"out", "library.csv"}};
@@ -132,6 +135,12 @@ int main(int argc, char** argv) {
         for (const std::string& p : kind.parameters) s.params.push_back(parse_list(arg[p]));
         s.period = std::stod(arg["period"]);
         s.height = std::stod(arg["height"]);
+        if ((atom == "stack") == arg["height2"].empty() || (atom == "stack") == arg["spacer"].empty())
+            throw std::invalid_argument("height2= and spacer= are for a stack, and a stack needs both");
+        if (atom == "stack") {
+            s.height2 = std::stod(arg["height2"]);
+            s.spacer = std::stod(arg["spacer"]);
+        }
         s.wavelengths = parse_list(arg["wavelengths"]);
         s.n_atom = parse_indices(arg["post"], s.wavelengths.size());
         s.n_substrate = parse_indices(arg["substrate"], s.wavelengths.size());

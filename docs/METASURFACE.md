@@ -11,7 +11,8 @@ layers. A library can be made of any of seven meta-atoms (posts, holes, rings, s
 fins, ellipses; [The library](#the-library)). The lookup, the choice of atoms for a phase and the
 zone average take any of them, in C++ and in the Python port, and fins can give a geometric
 phase ([Choosing meta-atoms](#choosing-meta-atoms)). The supercells still take round posts.
-[PRIOR_ART.md](PRIOR_ART.md) compares the model with published work.
+[PRIOR_ART.md](PRIOR_ART.md) compares the model with published work. [TUTORIAL.md](TUTORIAL.md)
+introduces the ideas, among them the locally periodic approximation everything here rests on.
 
 Why it matters: a phase-only ray trace (a diffractive surface) assumes that all the light goes
 where the phase sends it. A metasurface sends only part of it there, and that part depends on the
@@ -183,6 +184,7 @@ parameters (lengths in nm, angles in degrees):
 | `cross` | length, width | Two arms along the lattice, length tip to tip, width across. |
 | `fin` | length, width, angle | A rectangular post; its length lies along an axis turned by angle from x, counterclockwise. |
 | `ellipse` | rx, ry, angle | An elliptical post; semi-axis rx along its axis, turned by angle, and ry across. |
+| `stack` | radius1, radius2 | Two layers of round posts, one above the other on the same sites, in a cladding (the top medium): posts of radius1 and height `height=` on the substrate, a spacer `spacer=` thick, then posts of radius2 and height `height2=`. Solved whole, so the light bouncing between the layers is included. |
 
 A size of 0 is no atom (for a hole, an unbroken film). An atom must not reach its neighbors: in a
 square lattice its extent along x and y stays under the period; in a hexagonal one its
@@ -223,7 +225,7 @@ works out the symmetry from the atom and its parameter grid:
 
 | Atom | Square lattice | Hexagonal lattice | Azimuths to cover |
 |---|---|---|---|
-| post, hole, ring | C4v | C6v | 0–45°, 0–30° |
+| post, hole, ring, stack | C4v | C6v | 0–45°, 0–30° |
 | square, cross | C4v | C2v | 0–45°, 0–90° |
 | fin, ellipse, every angle a multiple of 90° | C2v | C2v | 0–90° |
 | fin, ellipse, any other angle | C2 | C2 | 0–180° |
@@ -346,6 +348,19 @@ oblique incidence, are next.
 
 `msquery` answers `pair` and `pairzone` queries; `check_port.py` checks the port's choice for two
 targets and both design orders against it.
+
+**Any number of targets.** `choose_targets` (`metasurface.hpp`; `ms_library.choose_targets`) does the
+same for K targets, with the sum over all of them, tabulated in bins^K cells; `choose_pair` is its
+case K = 2, and `zone_average(L, choice, k)` gives target k's design order. `msquery` answers
+`targets` and `targetzone`. The work is bins^K times the candidates: three targets in 36 steps over
+the example stack's 385 × 385 candidates take about 80 s in the Python port.
+
+**Stacked layers.** `examples/libraries/asi_stack_nir.csv` is a stack of amorphous-silicon posts
+(index 3.70 + 0.01i, 3.63 + 0.003i, 3.58 + 0.001i at 750, 850 and 960 nm, typical published
+values, not a measured film) in oxide (1.45), 400 nm square lattice, layers 500 and 1100 nm tall
+with a 720 nm spacer, radii 40–160 nm in both (features of at least 80 nm), normal incidence only.
+It is for a lens corrected at 750, 850 and 960 nm, where the best single layer of posts found reaches only about
+0.46 / 0.41 / 0.63 in the design orders (posts 1500 nm tall in air).
 
 ## Limits and next steps
 

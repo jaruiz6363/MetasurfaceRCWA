@@ -32,6 +32,7 @@
 #include <cctype>
 #include <cmath>
 #include <complex>
+#include <cstdio>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -529,31 +530,76 @@ struct PairChoice {
     bool ok = false;
 };
 
-inline PairChoice choose_pair(const Library& L, const Target& t1, const Target& t2, int bins = 120) {
-    PairChoice c;
-    if (L.params.empty() || L.supercell || bins < 1) return c;
+// THE CHOICE FOR ANY NUMBER OF TARGETS (three wavelengths, say) is the same with the sum over
+// every target, |a_1 - e^{i psi_1}|^2 + ... + |a_K - e^{i psi_K}|^2, tabulated in bins^K cells,
+// the last target's phase fastest. One target is choose(), two are choose_pair(). The work is
+// bins^K times the candidates: three targets in 36 steps over a stack's 385 x 385 candidates take
+// some 7 x 10^9 sums.
+struct MultiChoice {
+    std::vector<Target> targets;
+    int bins = 0;                            // steps per target phase
+    std::vector<std::vector<double>> atoms;  // bins^K, the last target's phase fastest
+    bool ok = false;
+};
+
+inline MultiChoice choose_targets(const Library& L, const std::vector<Target>& targets, int bins) {
+    MultiChoice c;
+    c.targets = targets;
+    const size_t K = targets.size();
+    if (L.params.empty() || L.supercell || bins < 1 || K == 0) return c;
     const auto qs = candidates(L);
-    std::vector<cd> a1, a2;
-    if (!amplitudes(L, qs, t1.wavelength_nm, t1.channel, &a1) || !amplitudes(L, qs, t2.wavelength_nm, t2.channel, &a2)) return c;
+    std::vector<std::vector<cd>> a(K);
+    for (size_t k = 0; k < K; ++k)
+        if (!amplitudes(L, qs, targets[k].wavelength_nm, targets[k].channel, &a[k])) return c;
+    const size_t B = size_t(bins);
+    std::vector<cd> e(B);
+    for (int b = 0; b < bins; ++b) e[size_t(b)] = std::polar(1.0, 2 * kPi * (b + 0.5) / bins);
+    size_t outer = 1;  // the cells of every target but the last
+    for (size_t k = 0; k + 1 < K; ++k) outer *= B;
     c.bins = bins;
-    c.atoms.resize(size_t(bins) * size_t(bins));
-    for (int b1 = 0; b1 < bins; ++b1) {
-        const cd e1 = std::polar(1.0, 2 * kPi * (b1 + 0.5) / bins);
-        for (int b2 = 0; b2 < bins; ++b2) {
-            const cd e2 = std::polar(1.0, 2 * kPi * (b2 + 0.5) / bins);
+    c.atoms.resize(outer * B);
+    std::vector<double> head(qs.size());  // per candidate, the cost of every target but the last
+    std::vector<size_t> digit(K);
+    for (size_t o = 0; o < outer; ++o) {
+        for (size_t k = K - 1, rest = o; k-- > 0; rest /= B) digit[k] = rest % B;
+        std::fill(head.begin(), head.end(), 0.0);
+        for (size_t k = 0; k + 1 < K; ++k)
+            for (size_t i = 0; i < qs.size(); ++i) head[i] += std::norm(a[k][i] - e[digit[k]]);
+        const std::vector<cd>& last = a[K - 1];
+        for (size_t b = 0; b < B; ++b) {
             size_t best = 0;
-            double least = std::norm(a1[0] - e1) + std::norm(a2[0] - e2);
+            double least = head[0] + std::norm(last[0] - e[b]);
             for (size_t i = 1; i < qs.size(); ++i) {
-                const double d = std::norm(a1[i] - e1) + std::norm(a2[i] - e2);
+                const double d = head[i] + std::norm(last[i] - e[b]);
                 if (d < least) {
                     least = d;
                     best = i;
                 }
             }
-            c.atoms[size_t(b1) * size_t(bins) + size_t(b2)] = qs[best];
+            c.atoms[o * B + b] = qs[best];
         }
     }
     c.ok = true;
+    return c;
+}
+
+// The atom chosen for the target phases psis (radians), one per target.
+inline const std::vector<double>& atom_for(const MultiChoice& c, const std::vector<double>& psis) {
+    size_t cell = 0;
+    for (double psi : psis) {
+        double u = std::fmod(psi / (2 * kPi), 1.0);
+        if (u < 0) u += 1;
+        cell = cell * size_t(c.bins) + size_t(std::min(c.bins - 1, int(u * c.bins)));
+    }
+    return c.atoms[cell];
+}
+
+inline PairChoice choose_pair(const Library& L, const Target& t1, const Target& t2, int bins = 120) {
+    MultiChoice m = choose_targets(L, {t1, t2}, bins);
+    PairChoice c;
+    c.bins = m.bins;
+    c.atoms = std::move(m.atoms);
+    c.ok = m.ok;
     return c;
 }
 
@@ -630,7 +676,7 @@ inline std::shared_ptr<const Library> zone_average(const Library& L, const std::
 inline std::shared_ptr<const Library> zone_average(const Library& L, const Choice& c) {
     std::vector<double> psis;
     for (size_t b = 0; b < c.atoms.size(); ++b) psis.push_back(2 * kPi * (double(b) + 0.5) / double(c.atoms.size()));
-    return c.ok ? zone_average(L, c.atoms, psis) : zone_average(L, {}, {});
+    return c.ok ? zone_average(L, c.atoms, psis) : zone_average(L, std::vector<std::vector<double>>{}, {});
 }
 
 // The design order for target 1 or 2 of a choice for two targets.
@@ -638,7 +684,20 @@ inline std::shared_ptr<const Library> zone_average(const Library& L, const PairC
     std::vector<double> psis;
     for (int b1 = 0; b1 < c.bins; ++b1)
         for (int b2 = 0; b2 < c.bins; ++b2) psis.push_back(2 * kPi * ((target == 1 ? b1 : b2) + 0.5) / c.bins);
-    return c.ok && (target == 1 || target == 2) ? zone_average(L, c.atoms, psis) : zone_average(L, {}, {});
+    return c.ok && (target == 1 || target == 2) ? zone_average(L, c.atoms, psis) : zone_average(L, std::vector<std::vector<double>>{}, {});
+}
+
+// The design order for target k (1 to K) of a choice for K targets: the average over every cell
+// of J(atom) e^{-i psi_k}.
+inline std::shared_ptr<const Library> zone_average(const Library& L, const MultiChoice& c, int target) {
+    const size_t K = c.targets.size();
+    if (!c.ok || target < 1 || size_t(target) > K) return zone_average(L, std::vector<std::vector<double>>{}, {});
+    size_t stride = 1;  // cells between steps of target k's phase
+    for (size_t k = size_t(target); k < K; ++k) stride *= size_t(c.bins);
+    std::vector<double> psis;
+    for (size_t cell = 0; cell < c.atoms.size(); ++cell)
+        psis.push_back(2 * kPi * (double(cell / stride % size_t(c.bins)) + 0.5) / c.bins);
+    return zone_average(L, c.atoms, psis);
 }
 
 // A zone of N posts (the zone's width over the period) samples the phase in N steps, each post's
@@ -690,8 +749,36 @@ public:
         if (!p) p = zone_average(*L, *c, target);
         return p;
     }
+    std::shared_ptr<const MultiChoice> targets_choice(const std::shared_ptr<const Library>& L, const std::vector<Target>& targets,
+                                                      int bins) {
+        std::lock_guard<std::mutex> lock(m_);
+        auto& p = multi_[{L.get(), targets_key(targets), bins, 0}];
+        if (!p) p = std::make_shared<MultiChoice>(choose_targets(*L, targets, bins));
+        return p;
+    }
+    // The design order of target k (1 to K).
+    std::shared_ptr<const Library> targets_zones(const std::shared_ptr<const Library>& L, const std::vector<Target>& targets, int bins,
+                                                 int target) {
+        const auto c = targets_choice(L, targets, bins);
+        std::lock_guard<std::mutex> lock(m_);
+        auto& p = multi_zones_[{L.get(), targets_key(targets), bins, target}];
+        if (!p) p = zone_average(*L, *c, target);
+        return p;
+    }
 
 private:
+    static std::string targets_key(const std::vector<Target>& targets) {
+        std::string s;
+        char t[40];
+        for (const Target& x : targets) {
+            std::snprintf(t, sizeof t, "%.17g ", x.wavelength_nm);
+            s += t + x.channel.name + ";";
+        }
+        return s;
+    }
+    using MultiKey = std::tuple<const Library*, std::string, int, int>;
+    std::map<MultiKey, std::shared_ptr<const MultiChoice>> multi_;
+    std::map<MultiKey, std::shared_ptr<const Library>> multi_zones_;
     using Key = std::tuple<const Library*, double, std::string>;
     using PairKey = std::tuple<const Library*, double, std::string, double, std::string, int>;
     std::mutex m_;

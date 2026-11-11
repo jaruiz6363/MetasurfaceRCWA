@@ -18,6 +18,10 @@
 // 8. The choice for two targets: the same target twice gives the one-target choice on the
 //    diagonal; each pair's atom costs no more than the one-target choices; and the design orders
 //    of the example posts chosen for 532 and 633 nm.
+// 9. A stack (two layers of posts) whose second layer is empty: its first layer and the top medium.
+// 10. The choice for any number of targets: one target is choose(), two are choose_pair(), the
+//    same target three times gives the one-target choice on the diagonal, and with three
+//    wavelengths no cell's atom costs more than the one-target choices.
 //
 //   atoms [examples/libraries]
 #include "metasurface/atoms.hpp"
@@ -83,6 +87,7 @@ int main(int argc, char** argv) {
         {"fins at 0 degrees, square", "fin", false, {{260}, {80}, {0}}, {0, 30, 60, 90}, "C2v", {150, 240, 300}},
         {"fins at 30 degrees, square", "fin", false, {{260}, {80}, {30}}, {0, 30, 60, 90, 120, 150, 180}, "C2", {210, 300, -90}},
         {"ellipses at 25 degrees, hexagonal", "ellipse", true, {{120}, {60}, {25}}, {0, 60, 120, 180}, "C2", {240, 300}},
+        {"stacked posts, square", "stack", false, {{90}, {120}}, {0, 15, 30, 45}, "C4v", {105, 60, 330}},
     };
     const std::string file = "atoms_check.csv";
     for (const Case& c : cases) {
@@ -98,6 +103,10 @@ int main(int argc, char** argv) {
         s.n_top = {1.0};
         s.period = 400;
         s.height = 500;
+        if (c.atom == "stack") {
+            s.height2 = 300;
+            s.spacer = 400;
+        }
         s.hexagonal = c.hexagonal;
         s.orders = 4;
         s.laurent = c.laurent;
@@ -237,6 +246,37 @@ int main(int argc, char** argv) {
         }
     }
 
+    // 9. A stack whose second layer is empty is its first layer followed by the top medium, as thick
+    //    as the spacer and the second layer: the same Jones matrix times e^{i kz d}, light from
+    //    either side (which checks the order of the layers).
+    std::printf("stacked posts\n");
+    for (bool from_substrate : {true, false})
+        for (double th : {0.0, 20.0}) {
+            ms::LibrarySpec s;
+            s.atom = "stack";
+            s.wavelengths = {633};
+            s.n_atom = {2.4};
+            s.n_substrate = {1.46};
+            s.n_top = {1.0};
+            s.period = 400;
+            s.height = 500;
+            s.height2 = 300;
+            s.spacer = 400;
+            s.orders = 4;
+            s.from_substrate = from_substrate;
+            ms::LibrarySpec post = s;
+            post.atom = "post";
+            const double n_in = from_substrate ? 1.46 : 1.0, d = s.spacer + s.height2;
+            const double kz = 2 * ms::kPi / 633 * std::sqrt(1.0 - std::pow(n_in * std::sin(th * ms::kPi / 180), 2));
+            const ms::Jones a = direct(s, {90, 0}, th, 30), b = direct(post, {90}, th, 30);
+            ms::Jones moved;
+            for (size_t k = 0; k < 4; ++k) moved[k] = b[k] * std::polar(1.0, kz * d);
+            char line[200];
+            std::snprintf(line, sizeof line, "light from the %s, theta %g: an empty second layer, %.1e", from_substrate ? "substrate" : "top",
+                          th, diff(a, moved));
+            check(diff(a, moved) < 1e-9, line);
+        }
+
     // 4. Atoms refused.
     std::printf("atoms refused\n");
     const auto refused = [](const std::string& atom, const std::vector<double>& q, bool hex) {
@@ -306,6 +346,53 @@ int main(int argc, char** argv) {
         char line[200];
         std::snprintf(line, sizeof line, "design orders: %.3f at 532 nm, %.3f at 633 nm", power[0], power[1]);
         check(std::abs(power[0] - 0.407) < 0.002 && std::abs(power[1] - 0.706) < 0.002, line);
+
+        // 10. The choice for any number of targets: one target is choose(); the same target three
+        //     times gives the one-target choice on the diagonal; with 532, 633 and 700 nm each
+        //     cell's atom costs no more than the one-target choices; and two targets give
+        //     choose_pair's design orders.
+        std::printf("several targets\n");
+        const int nb = 12;
+        const ms::MultiChoice m1 = ms::choose_targets(*posts, {t633}, nb);
+        const ms::Choice c1 = ms::choose(*posts, 633, ms::Channel{}, nb);
+        check(m1.ok && m1.atoms == c1.atoms, "one target: choose()");
+        const ms::MultiChoice thrice = ms::choose_targets(*posts, {t633, t633, t633}, nb);
+        bool diag = thrice.ok && thrice.atoms.size() == size_t(nb * nb * nb);
+        for (int b = 0; diag && b < nb; ++b) diag = thrice.atoms[size_t((b * nb + b) * nb + b)] == c1.atoms[size_t(b)];
+        check(diag, "the same target three times: on the diagonal, the one-target choice");
+
+        const ms::Target t700{700, {}};
+        const ms::MultiChoice three = ms::choose_targets(*posts, {t532, t633, t700}, nb);
+        const double ws[3] = {532, 633, 700};
+        std::vector<ms::Choice> alone;
+        for (double w : ws) alone.push_back(ms::choose(*posts, w, ms::Channel{}, nb));
+        bool cheapest = three.ok;
+        std::vector<std::vector<ms::cd>> a(3);
+        for (int b0 = 0; cheapest && b0 < nb; ++b0)
+            for (int b1 = 0; cheapest && b1 < nb; ++b1)
+                for (int b2 = 0; cheapest && b2 < nb; ++b2) {
+                    const int bs[3] = {b0, b1, b2};
+                    const std::vector<std::vector<double>> q{three.atoms[size_t((b0 * nb + b1) * nb + b2)], alone[0].atoms[size_t(b0)],
+                                                             alone[1].atoms[size_t(b1)], alone[2].atoms[size_t(b2)]};
+                    for (int k = 0; k < 3; ++k) ms::amplitudes(*posts, q, ws[k], ms::Channel{}, &a[size_t(k)]);
+                    const auto cost = [&](size_t i) {
+                        double c = 0;
+                        for (int k = 0; k < 3; ++k) c += std::norm(a[size_t(k)][i] - std::polar(1.0, 2 * ms::kPi * (bs[k] + 0.5) / nb));
+                        return c;
+                    };
+                    cheapest = cost(0) <= cost(1) && cost(0) <= cost(2) && cost(0) <= cost(3);
+                }
+        check(cheapest, "532, 633 and 700 nm: each cell's atom costs no more than any one-target choice");
+
+        const ms::MultiChoice m2 = ms::choose_targets(*posts, {t532, t633}, bins);
+        bool same_orders = m2.ok && m2.atoms == two.atoms;
+        for (int k = 1; same_orders && k <= 2; ++k) {
+            ms::Jones x, y;
+            const double w = k == 1 ? 532 : 633;
+            same_orders = ms::jones(*ms::zone_average(*posts, m2, k), w, 0.0, 0, 0, &x) &&
+                          ms::jones(*ms::zone_average(*posts, two, k), w, 0.0, 0, 0, &y) && diff(x, y) == 0;
+        }
+        check(same_orders, "two targets: choose_pair's atoms and design orders");
     }
     std::remove(file.c_str());
     std::printf("%d failure(s)\n", failures);

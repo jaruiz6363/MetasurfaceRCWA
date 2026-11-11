@@ -4,8 +4,9 @@ mirrors), the media, the choice of atoms and the zone average.
 
     python check_port.py [path to msquery] [more libraries .csv ...]
 
-The default msquery is engine/build/Release/msquery(.exe); the example post and supercell
-libraries are always checked. A fin or ellipse library is chosen for the geometric phase
+The default msquery is engine/build/Release/msquery(.exe); the example post, supercell and
+stacked-post libraries are always checked. A library of three or more wavelengths also has its
+choice for three targets checked. A fin or ellipse library is chosen for the geometric phase
 (x+iy>x-iy), any other for y>y.
 """
 
@@ -23,6 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 POSTS = os.path.join(ROOT, "examples", "libraries", "tio2_300.csv")
 SUPERCELLS = os.path.join(ROOT, "examples", "libraries", "tio2_300_supercells.csv")
+STACK = os.path.join(ROOT, "examples", "libraries", "asi_stack_nir.csv")
 DESIGN = 633.0
 
 
@@ -41,7 +43,7 @@ def as_jones(line: str):
 def main() -> int:
     exe = "msquery.exe" if os.name == "nt" else "msquery"
     tool = os.path.join(ROOT, "engine", "build", "Release", exe)
-    libraries = [POSTS, SUPERCELLS]
+    libraries = [POSTS, SUPERCELLS, STACK]
     for a in sys.argv[1:]:
         if a.endswith(".csv"):
             libraries.append(os.path.abspath(a))
@@ -78,6 +80,31 @@ def main() -> int:
         want = [as_jones(s) for s in query(tool, lines)]
         got, ok = ms.jones(L, w, q, t, p)
         check(f"{name} ({L.atom}, {L.symmetry}): jones, {int(ok.sum())} of {n} inside the library", compare(want, got, ok), 1e-12)
+
+        # The choice for three targets, the library's first three wavelengths, coarsely binned.
+        if not L.supercell and L.wavelength.size >= 3:
+            channel = "x+iy>x-iy" if L.atom in ("fin", "ellipse") else "y>y"
+            targets = [(w, channel) for w in L.wavelength[:3]]
+            spec = ",".join(f"{w:.17g}:{c}" for w, c in targets)
+            bins = 12 if len(L.params) == 1 else 6
+            want = np.array([float(x) for x in query(tool, [f"targets {path} {bins} {spec}"])[0].split()])
+            got = ms.choose_targets(L, targets, bins)
+            want = want.reshape(got.shape)
+            differ = int(np.sum(np.any(got != want, axis=-1)))
+            check(f"{name}: choice for {', '.join(f'{w:.0f}' for w, _ in targets)} nm, {differ} of {bins ** 3} cells differ",
+                  float(np.max(np.abs(got - want))), 0.0)
+            for k in (1, 2, 3):
+                Z = ms.zone_average_targets(L, got, k)
+                n = 30
+                w = rng.choice(L.wavelength, n)
+                t = rng.uniform(0, L.theta[-1], n)
+                p = rng.uniform(-200, 200, n)
+                lines = [f"targetzone {path} {bins} {spec} {k} {w[i]:.17g} {t[i]:.17g} {p[i]:.17g}" for i in range(n)]
+                want_z = [as_jones(s) for s in query(tool, lines)]
+                got_z, ok = ms.jones(Z, w, 0.0, t, p)
+                check(f"{name}: design order of target {k} of 3, {int(ok.sum())} of {n} inside the library",
+                      compare(want_z, got_z, ok), 1e-12)
+
         if L.supercell or DESIGN not in L.wavelength:
             continue
 

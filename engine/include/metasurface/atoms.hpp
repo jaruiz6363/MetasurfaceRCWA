@@ -15,6 +15,11 @@
 //   fin      length, width, angle  a rectangular post, length along its axis, that axis at angle
 //                                  from x, counterclockwise
 //   ellipse  rx, ry, angle         an elliptical post, semi-axis rx along its axis, ry across
+//   stack    radius1, radius2      two layers of round posts, one above the other: on the
+//                                  substrate a layer `height` thick of posts of radius1, then a
+//                                  spacer `spacer` thick of the top medium, then a layer `height2`
+//                                  thick of posts of radius2, all in the top medium (a cladding);
+//                                  the posts of both layers on the same lattice sites
 //
 // A size of 0 is no atom: bare substrate (for a hole, an unbroken film). An atom must not reach
 // its neighbors: in a square lattice its extent along x and y is under the period, in a
@@ -33,6 +38,7 @@
 #include "metasurface/metasurface.hpp"
 #include "rcwa/rcwa.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -51,7 +57,7 @@ inline const std::vector<AtomKind>& atom_kinds() {
     static const std::vector<AtomKind> kinds{
         {"post", {"radius"}},           {"hole", {"radius"}},          {"ring", {"radius", "ratio"}},
         {"square", {"width"}},          {"cross", {"length", "width"}}, {"fin", {"length", "width", "angle"}},
-        {"ellipse", {"rx", "ry", "angle"}},
+        {"ellipse", {"rx", "ry", "angle"}}, {"stack", {"radius1", "radius2"}},
     };
     return kinds;
 }
@@ -66,6 +72,12 @@ inline const AtomKind& atom_kind(const std::string& name) {
 }
 
 namespace detail {
+
+inline std::string number(double x) {
+    char t[32];
+    std::snprintf(t, sizeof t, "%g", x);
+    return t;
+}
 
 inline std::string values(const AtomKind& k, const std::vector<double>& q) {
     std::string s = k.name;
@@ -84,6 +96,7 @@ inline std::vector<rcwa::Shape> atom_shapes(const std::string& atom, const std::
     for (size_t i = 0; i < q.size(); ++i)
         if (q[i] < 0 && k.parameters[i] != "angle") throw std::invalid_argument("a negative size: " + detail::values(k, q));
     std::vector<rcwa::Shape> s;
+    if (atom == "stack") throw std::invalid_argument("a stack is two layers (atom_layers)");
     if (atom == "post" || atom == "hole") {
         if (q[0] > 0) s.push_back(rcwa::Shape::circle(cx, cy, q[0], atom == "hole" ? eps_top : eps_atom));
     } else if (atom == "ring") {
@@ -118,6 +131,8 @@ inline void atom_extent(const std::string& atom, const std::vector<double>& q, d
     const double deg = kPi / 180;
     if (atom == "post" || atom == "hole" || atom == "ring") {
         *hx = *hy = *r = q[0];
+    } else if (atom == "stack") {
+        *hx = *hy = *r = std::max(q[0], q[1]);
     } else if (atom == "square") {
         *hx = *hy = q[0] / 2;
         *r = q[0] / std::sqrt(2.0);
@@ -174,7 +189,7 @@ inline rcwa::Options lattice_options(int orders, bool hexagonal, bool laurent) {
 
 // The symmetry every cell of a library shares, from the atom and the grid of its parameters.
 inline Symmetry atom_symmetry(const std::string& atom, const std::vector<std::vector<double>>& grids, bool hexagonal) {
-    if (atom == "post" || atom == "hole" || atom == "ring") return hexagonal ? Symmetry{6, true} : Symmetry{4, true};
+    if (atom == "post" || atom == "hole" || atom == "ring" || atom == "stack") return hexagonal ? Symmetry{6, true} : Symmetry{4, true};
     if (atom == "square" || atom == "cross") return hexagonal ? Symmetry{2, true} : Symmetry{4, true};
     if (atom == "fin" || atom == "ellipse") {
         for (double a : grids.at(2))
@@ -192,6 +207,7 @@ struct LibrarySpec {
     std::vector<double> wavelengths, thetas{0.0}, phis{0.0};
     std::vector<rcwa::cd> n_atom, n_substrate, n_top;
     double period = 400, height = 600;
+    double height2 = 0, spacer = 0;  // a stack's second layer and the spacer below it
     bool hexagonal = false;
     bool from_substrate = true;  // light comes from the substrate, as in a metalens; else from the top
     bool laurent = false;        // Laurent's rule instead of normal vectors (2D)
@@ -225,6 +241,16 @@ inline std::vector<std::vector<double>> combinations(const std::vector<std::vect
 
 }  // namespace detail
 
+// The layers of one atom from the substrate up: its patterned layer, or for a stack the first
+// layer of posts, the spacer and the second layer.
+inline std::vector<rcwa::Layer> atom_layers(const LibrarySpec& s, const std::vector<double>& q, rcwa::cd eps_atom, rcwa::cd eps_top) {
+    if (s.atom != "stack") return {atom_layer(s.atom, q, s.height, s.period, s.hexagonal, eps_atom, eps_top)};
+    if (q.size() != 2) throw std::invalid_argument("stack takes 2 parameters");
+    if (!(s.height > 0 && s.height2 > 0 && s.spacer >= 0)) throw std::invalid_argument("a stack needs height, height2 and spacer");
+    return {atom_layer("post", {q[0]}, s.height, s.period, s.hexagonal, eps_atom, eps_top), {s.spacer, eps_top, {}, {}},
+            atom_layer("post", {q[1]}, s.height2, s.period, s.hexagonal, eps_atom, eps_top)};
+}
+
 // Solves the library: rows by wavelength, each parameter, theta and phi, phi fastest.
 inline std::vector<LibraryRow> solve_library(const LibrarySpec& s) {
     const AtomKind& kind = atom_kind(s.atom);
@@ -244,7 +270,8 @@ inline std::vector<LibraryRow> solve_library(const LibrarySpec& s) {
             const rcwa::cd e_sub = s.n_substrate[w] * s.n_substrate[w], e_top = s.n_top[w] * s.n_top[w];
             rcwa::Stack st{s.period, s.from_substrate ? e_sub : e_top, s.from_substrate ? e_top : e_sub, {}};
             st.period_y = period_y;
-            st.layers.push_back(atom_layer(s.atom, q, s.height, s.period, s.hexagonal, s.n_atom[w] * s.n_atom[w], e_top));
+            st.layers = atom_layers(s, q, s.n_atom[w] * s.n_atom[w], e_top);  // listed from the incident side
+            if (!s.from_substrate) std::reverse(st.layers.begin(), st.layers.end());
             const rcwa::Options o = lattice_options(s.orders, s.hexagonal, s.laurent);
             for (double th : s.thetas)
                 for (double ph : s.phis) {
@@ -288,7 +315,9 @@ inline void write_library(const LibrarySpec& s, const std::vector<LibraryRow>& r
     for (const auto& p : kind.parameters) names += p + ",";
     f << "# metasurface library, angle mode (engine/tools/library.cpp)\n"
       << "# atom=" << s.atom << "\n# symmetry=" << symmetry_name(atom_symmetry(s.atom, s.params, s.hexagonal))
-      << "\n# lattice=" << (s.hexagonal ? "hexagonal" : "square") << "\n# period=" << s.period << "\n# height=" << s.height
+      << "\n# lattice=" << (s.hexagonal ? "hexagonal" : "square") << "\n# period=" << s.period
+      << "\n# height=" << (s.atom == "stack" ? s.height + s.spacer + s.height2 : s.height)
+      << (s.atom == "stack" ? "\n# layers=" + detail::number(s.height) + "," + detail::number(s.spacer) + "," + detail::number(s.height2) : "")
       << "\n# incident=" << indices(s.from_substrate ? s.n_substrate : s.n_top)
       << "\n# exit=" << indices(s.from_substrate ? s.n_top : s.n_substrate) << "\n# " << (s.atom == "post" ? "post" : "material")
       << "=" << indices(s.n_atom) << "\n# surround=" << indices(s.n_top)
