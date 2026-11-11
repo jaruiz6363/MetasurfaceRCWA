@@ -12,6 +12,11 @@
 //   targetzone <library> <bins> <w1:channel1,...> <k> <wavelength> <theta> <phi>
 //                                                               its design order for target k (1 to K), or "none"
 //   media <library> <wavelength>                                n_incident n_exit
+//   feature <atom> <period> <lattice> <q>                       the atom's smallest feature (lattice: square or
+//                                                               hexagonal; no library needed)
+//
+// msquery feature=<nm> makes every choice (choice, zone, pair, targets, ...) search only atoms
+// whose smallest feature is at least that many nm (metasurface.hpp, smallest_feature).
 //
 // q is the atom's parameters, comma separated (a post's radius alone). The channel is as
 // metasurface.hpp's parse_channel reads it, y>y by default. Lengths in nm, angles in degrees; a
@@ -42,13 +47,31 @@ std::vector<double> parameters(const std::string& s) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    double feature = 0;
+    for (int a = 1; a < argc; ++a) {
+        const std::string arg = argv[a];
+        if (arg.rfind("feature=", 0) == 0) {
+            feature = std::stod(arg.substr(8));
+        } else {
+            std::fprintf(stderr, "usage: msquery [feature=<nm>] < queries\n");
+            return 1;
+        }
+    }
     ms::Cache cache;
     std::string line;
     while (std::getline(std::cin, line)) {
         std::istringstream in(line);
         std::string what, path;
         if (!(in >> what >> path)) continue;
+        if (what == "feature") {   // path is the atom
+            double period;
+            std::string lattice, q;
+            in >> period >> lattice >> q;
+            std::printf("%.17g\n", ms::smallest_feature(path, parameters(q), period, lattice == "hexagonal"));
+            std::fflush(stdout);
+            continue;
+        }
         const auto lib = cache.library(path);
         if (!lib->error.empty()) {
             std::fprintf(stderr, "%s\n", lib->error.c_str());
@@ -74,7 +97,7 @@ int main() {
             in >> design >> w >> t >> p;
             ms::Channel ch;
             if (!channel(&ch)) return 1;
-            const auto zones = cache.zones(lib, design, ch);
+            const auto zones = cache.zones(lib, design, ch, feature);
             ms::Jones j;
             if (zones->error.empty() && ms::jones(*zones, w, 0.0, t, p, &j)) print_jones(j);
             else std::printf("none\n");
@@ -83,7 +106,7 @@ int main() {
             in >> design;
             ms::Channel ch;
             if (!channel(&ch)) return 1;
-            const auto c = cache.choice(lib, design, ch);
+            const auto c = cache.choice(lib, design, ch, feature);
             bool first = true;
             for (const auto& q : c->atoms)
                 for (double x : q) {
@@ -98,7 +121,7 @@ int main() {
             in >> t2.wavelength_nm;
             if (!channel(&t2.channel)) return 1;
             if (what == "pair") {
-                const auto c = cache.pair_choice(lib, t1, t2);
+                const auto c = cache.pair_choice(lib, t1, t2, feature);
                 bool first = true;
                 for (const auto& q : c->atoms)
                     for (double x : q) {
@@ -110,7 +133,7 @@ int main() {
                 int k;
                 double w, t, p;
                 in >> k >> w >> t >> p;
-                const auto zones = cache.pair_zones(lib, t1, t2, k);
+                const auto zones = cache.pair_zones(lib, t1, t2, k, feature);
                 ms::Jones j;
                 if (zones->error.empty() && ms::jones(*zones, w, 0.0, t, p, &j)) print_jones(j);
                 else std::printf("none\n");
@@ -133,7 +156,7 @@ int main() {
                 targets.push_back(t);
             }
             if (what == "targets") {
-                const auto c = cache.targets_choice(lib, targets, bins);
+                const auto c = cache.targets_choice(lib, targets, bins, feature);
                 bool first = true;
                 for (const auto& q : c->atoms)
                     for (double x : q) {
@@ -145,7 +168,7 @@ int main() {
                 int k;
                 double w, t, p;
                 in >> k >> w >> t >> p;
-                const auto zones = cache.targets_zones(lib, targets, bins, k);
+                const auto zones = cache.targets_zones(lib, targets, bins, k, feature);
                 ms::Jones j;
                 if (zones->error.empty() && ms::jones(*zones, w, 0.0, t, p, &j)) print_jones(j);
                 else std::printf("none\n");

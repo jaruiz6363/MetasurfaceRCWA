@@ -14,6 +14,8 @@ by engine/tools/library and engine/tools/supercell (their raw output, in the eng
   4. Several targets (600, 633 and 700 nm, chosen together): rays at each target leave along the
      design wavelength's direction and add its path, carry the power of their own target's zone
      average with the sampling loss of their zone width, and a ray at no target is vignetted.
+  5. A limit on the smallest feature: the surface carries the power of the choice made under the
+     limit, every atom of it within the limit; mode "supercell" refuses a limit.
 
     python check_optiland.py [engine build folder]   # default: engine/build/Release
 """
@@ -215,6 +217,38 @@ def main() -> int:
     check(float(np.max(np.asarray(out[650.0].i))) == 0.0, "targets: a ray at no target is vignetted", 1.0)
     print(f"4. three targets: direction {worst_dir:.1e} and path {worst_path:.1e} from the design wavelength's,"
           f" power {worst_T:.1e} from each target's zone average")
+
+    # 5. A limit on the smallest feature: the same three targets, posts of radius 75 to 125 nm only
+    #    (150 nm across, 150 nm apart at least), carry the power of the choice made under that
+    #    limit, which is not the unlimited one's; mode "supercell" refuses a limit.
+    limit = 150.0
+    o = optic.Optic()
+    o.surfaces.add(index=0, thickness=np.inf)
+    o.surfaces.add(index=1, thickness=1.0, material=IdealMaterial(n=N_GLASS))
+    surface = add_metasurface(o, colors, LAMBDA_NM / 1000, [a1], 1.0, mode="sampled", index=2, thickness=1.0,
+                              material=IdealMaterial(n=1.0), targets=[w / 1000 for w in targets], bins=12,
+                              min_feature=limit)
+    o.surfaces.add(index=3)
+    held = ms.choose_targets(L, [(w, "y>y") for w in targets], 12, min_feature=limit)
+    worst_T, moved = 0.0, 0.0
+    for k, w in enumerate(targets):
+        got = np.asarray(through(surface, RealRays, x, y, d, w).i)
+        J, _ = ms.jones(ms.zone_average_targets(L, held, k + 1), w, 0.0, 0.0, 0.0)
+        N = 2 * np.pi / (g * LAMBDA_NM / w) / (L.period * 1e-6)
+        T = 0.5 * np.sum(np.abs(J) ** 2) * ms.sampling(N) ** 2 / N_GLASS
+        worst_T = max(worst_T, float(np.max(np.abs(got - T))))
+        moved = max(moved, float(np.max(np.abs(got - np.asarray(out[w].i)))))
+    least = float(np.min(ms.library_feature(L, held.reshape(-1, 1))))
+    check(least >= limit, f"feature limit: every atom chosen at least {limit:g} nm", least)
+    check(worst_T < 1e-12 and moved > 1e-3, "feature limit: the power of the limited choice, not the unlimited one's", worst_T)
+    try:
+        add_metasurface(o, colors, LAMBDA_NM / 1000, [a1], 1.0, mode="supercell", index=2, min_feature=limit)
+        refused = False
+    except ValueError:
+        refused = True
+    check(refused, "feature limit: mode supercell refuses it", 0.0)
+    print(f"5. feature limit {limit:g} nm: least feature used {least:.0f} nm, power {worst_T:.1e} from the limited "
+          f"choice's zone average, {moved:.3f} from the unlimited")
 
     print(f"{checks} checks, {failures} failures")
     return 1 if failures else 0

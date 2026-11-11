@@ -22,12 +22,17 @@
 // 10. The choice for any number of targets: one target is choose(), two are choose_pair(), the
 //    same target three times gives the one-target choice on the diagonal, and with three
 //    wavelengths no cell's atom costs more than the one-target choices.
+// 11. The smallest feature of every atom, in both lattices, against a brute force over sampled
+//    outlines; and the choice under a limit on it: a limit of 0 changes nothing, every atom chosen
+//    (for one target or three) meets the limit, and a limit no atom meets gives no choice.
 //
 //   atoms [examples/libraries]
 #include "metasurface/atoms.hpp"
 #include "metasurface/metasurface.hpp"
 #include "rcwa/rcwa.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
@@ -73,6 +78,84 @@ struct Case {
     bool laurent = false;
     double tol = 1e-9;
 };
+
+// The outline of an atom centered at the origin, as points: n along each piece's boundary (a
+// polygon's corners among them).
+std::vector<std::array<double, 2>> outline(const std::string& atom, const std::vector<double>& q, int n) {
+    std::vector<std::array<double, 2>> pts;
+    const auto polygon = [&](const std::vector<std::array<double, 2>>& v) {
+        for (size_t i = 0; i < v.size(); ++i) {
+            const auto& a = v[i];
+            const auto& b = v[(i + 1) % v.size()];
+            const int m = n / int(v.size());
+            for (int k = 0; k < m; ++k) pts.push_back({a[0] + (b[0] - a[0]) * k / m, a[1] + (b[1] - a[1]) * k / m});
+        }
+    };
+    const auto turned = [](double x, double y, double deg) {
+        const double c = std::cos(deg * ms::kPi / 180), s = std::sin(deg * ms::kPi / 180);
+        return std::array<double, 2>{c * x - s * y, s * x + c * y};
+    };
+    if (atom == "post" || atom == "hole" || atom == "ring") {
+        for (int k = 0; k < n; ++k) pts.push_back({q[0] * std::cos(2 * ms::kPi * k / n), q[0] * std::sin(2 * ms::kPi * k / n)});
+    } else if (atom == "square" || atom == "fin") {
+        const double a = q[0] / 2, b = (atom == "fin" ? q[1] : q[0]) / 2, t = atom == "fin" ? q[2] : 0;
+        polygon({turned(a, b, t), turned(-a, b, t), turned(-a, -b, t), turned(a, -b, t)});
+    } else if (atom == "ellipse") {
+        for (int k = 0; k < n; ++k)
+            pts.push_back(turned(q[0] * std::cos(2 * ms::kPi * k / n), q[1] * std::sin(2 * ms::kPi * k / n), q[2]));
+    } else if (atom == "cross") {
+        const double h = q[0] / 2, a = q[1] / 2;
+        polygon({{h, -a}, {h, a}, {a, a}, {a, h}, {-a, h}, {-a, a}, {-h, a}, {-h, -a}, {-a, -a}, {-a, -h}, {a, -h}, {a, -a}});
+    }
+    return pts;
+}
+
+// 11a. smallest_feature against a brute force: the gaps as the least distance between sampled
+//      outlines of the atom and its copies at every site within two periods, the solid widths and
+//      openings by hand; for every atom in both lattices, and a few by hand.
+void smallest_features() {
+    struct F { std::string atom; std::vector<double> q; double period; bool hex; };
+    const std::vector<F> fs{
+        {"post", {130}, 300, false},           {"post", {55}, 300, true},           {"hole", {120}, 300, false},
+        {"ring", {120, 0.4}, 300, false},      {"ring", {100, 0.8}, 300, true},     {"square", {210}, 300, false},
+        {"square", {150}, 300, true},          {"cross", {250, 60}, 300, false},    {"cross", {170, 50}, 300, true},
+        {"fin", {230, 100, 0}, 300, false},    {"fin", {230, 100, 30}, 300, false}, {"fin", {260, 60, 57}, 300, false},
+        {"fin", {200, 70, 20}, 300, true},     {"ellipse", {130, 50, 0}, 300, false},
+        {"ellipse", {125, 70, 33}, 300, false}, {"ellipse", {120, 40, 75}, 300, true},
+    };
+    double worst = 0;
+    bool ok = true;
+    for (const F& f : fs) {
+        const auto pts = outline(f.atom, f.q, 1500);
+        const double hy = f.hex ? f.period * std::sqrt(3.0) / 2 : f.period;
+        double gap = 1e300;
+        for (int i = -2; i <= 2; ++i)
+            for (int j = -2; j <= 2; ++j) {
+                if (i == 0 && j == 0) continue;
+                const double dx = f.hex ? f.period * (i + 0.5 * (j & 1)) : f.period * i, dy = hy * j;
+                for (const auto& a : pts)
+                    for (const auto& b : pts) gap = std::min(gap, std::hypot(b[0] + dx - a[0], b[1] + dy - a[1]));
+            }
+        double width;  // the narrowest solid part or opening
+        if (f.atom == "post" || f.atom == "hole") width = 2 * f.q[0];
+        else if (f.atom == "ring") width = std::min({2 * f.q[0], f.q[0] * (1 - f.q[1]), 2 * f.q[0] * f.q[1]});
+        else if (f.atom == "square") width = f.q[0];
+        else if (f.atom == "cross") width = f.q[1];
+        else if (f.atom == "fin") width = std::min(f.q[0], f.q[1]);
+        else width = 2 * std::min(f.q[0], f.q[1]);
+        const double want = std::min(gap, width), got = ms::smallest_feature(f.atom, f.q, f.period, f.hex);
+        worst = std::max(worst, std::abs(got - want));
+        ok = ok && got <= want + 1e-9 && want - got < 0.02;  // the sampled outlines can only be farther apart
+    }
+    char line[200];
+    std::snprintf(line, sizeof line, "%zu atoms, both lattices, against sampled outlines: worst difference %.1e nm", fs.size(), worst);
+    check(ok, line);
+    const double hex_post = ms::smallest_feature("post", {100}, 300, true), gap_post = ms::smallest_feature("post", {130}, 300, false);
+    const double fin = ms::smallest_feature("fin", {230, 100, 0}, 300, false), none = ms::smallest_feature("post", {0}, 300, false);
+    const double stack = ms::smallest_feature("stack", {150, 60}, 400, false);
+    check(hex_post == 100 && gap_post == 40 && fin == 70 && std::isinf(none) && stack == 100,
+          "by hand: posts 100 and 40 nm, a fin 70 nm from its neighbor, no atom none, a stack its tighter layer");
+}
 
 }  // namespace
 
@@ -393,6 +476,27 @@ int main(int argc, char** argv) {
                           ms::jones(*ms::zone_average(*posts, two, k), w, 0.0, 0, 0, &y) && diff(x, y) == 0;
         }
         check(same_orders, "two targets: choose_pair's atoms and design orders");
+
+        // 11. The smallest feature, and the choice under a limit on it.
+        std::printf("smallest feature\n");
+        smallest_features();
+        const double limit = 80;
+        const ms::Choice free = ms::choose(*posts, 633), held = ms::choose(*posts, 633, ms::Channel{}, 3600, limit);
+        check(ms::choose(*posts, 633, ms::Channel{}, 3600, 0).atoms == free.atoms, "a limit of 0: the choice without one");
+        bool within = held.ok, changed = false;
+        for (size_t b = 0; b < held.atoms.size(); ++b) {
+            within = within && ms::smallest_feature(*posts, held.atoms[b]) >= limit - 1e-9;
+            changed = changed || held.atoms[b] != free.atoms[b];
+        }
+        bool before = false;  // without the limit, some atom is under it
+        for (const auto& q : free.atoms) before = before || ms::smallest_feature(*posts, q) < limit;
+        check(within && changed && before, "posts chosen at 633 nm with an 80 nm limit: every atom within it");
+        const ms::MultiChoice three_held = ms::choose_targets(*posts, {t532, t633, t700}, nb, limit);
+        within = three_held.ok;
+        for (const auto& q : three_held.atoms) within = within && ms::smallest_feature(*posts, q) >= limit - 1e-9;
+        check(within, "three targets with the same limit: every atom within it");
+        check(!ms::choose(*posts, 633, ms::Channel{}, 3600, 200).ok && !ms::choose_targets(*posts, {t633}, nb, 200).ok,
+              "a limit no atom meets: no choice");
     }
     std::remove(file.c_str());
     std::printf("%d failure(s)\n", failures);

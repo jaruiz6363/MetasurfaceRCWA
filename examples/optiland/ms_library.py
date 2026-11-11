@@ -354,10 +354,99 @@ def channel_amplitude(j: np.ndarray, channel) -> np.ndarray:
     return a
 
 
-def candidates(L: Library) -> np.ndarray:
+def _to_rectangle(x, y, a, b):
+    """The distance from (x, y) to the centered rectangle of half sides a, b (0 inside)."""
+    return np.hypot(np.maximum(0.0, np.abs(x) - a), np.maximum(0.0, np.abs(y) - b))
+
+
+def _to_ellipse(x, y, a, b):
+    """The distance from (x, y) to the centered ellipse of semi-axes a along x, b along y (0
+    inside): the nearest point (a cos t, b sin t) in the first quadrant by bisection on the
+    distance's derivative in t, a fixed 200 steps, as metasurface.hpp finds it."""
+    x, y = np.abs(x), np.abs(y)
+    inside = (x / a) * (x / a) + (y / b) * (y / b) <= 1
+    lo, hi = np.zeros(np.broadcast(x, y, a, b).shape), np.full(np.broadcast(x, y, a, b).shape, np.pi / 2)
+    for _ in range(200):
+        t = 0.5 * (lo + hi)
+        neg = x * a * np.sin(t) - y * b * np.cos(t) + (b * b - a * a) * np.sin(t) * np.cos(t) < 0
+        lo, hi = np.where(neg, t, lo), np.where(neg, hi, t)
+    t = 0.5 * (lo + hi)
+    return np.where(inside, 0.0, np.hypot(x - a * np.cos(t), y - b * np.sin(t)))
+
+
+def _neighbors(period: float, hexagonal: bool) -> list:
+    """The neighboring lattice sites, one of each pair +-d."""
+    P, h = period, np.sqrt(3.0) / 2
+    if hexagonal:
+        return [(P, 0.0), (P / 2, P * h), (-P / 2, P * h), (0.0, 2 * P * h), (1.5 * P, P * h), (1.5 * P, -P * h)]
+    return [(P, 0.0), (0.0, P), (P, P), (P, -P)]
+
+
+def smallest_feature(atom: str, q, period: float, hexagonal: bool) -> np.ndarray:
+    """THE SMALLEST FEATURE of an atom in its lattice (metasurface.hpp, smallest_feature): the least
+    of its solid widths, its openings and its gaps to the copies at the neighboring sites, exactly.
+    A stack takes the least over its two layers; an atom of size 0 has none (inf), and so does a
+    supercell. q is [..., parameters]; returns [...]."""
+    q = np.asarray(q, dtype=float)
+    sites = _neighbors(period, hexagonal)
+    inf = np.inf
+
+    def round_(r):
+        f = 2 * r
+        for dx, dy in sites:
+            f = np.minimum(f, np.hypot(dx, dy) - 2 * r)
+        return np.where(r > 0, f, inf)
+
+    if atom in ("post", "hole"):
+        return round_(q[..., 0])
+    if atom == "stack":
+        return np.minimum(round_(q[..., 0]), round_(q[..., 1]))
+    if atom == "ring":
+        r, ratio = q[..., 0], q[..., 1]
+        f = np.minimum(round_(r), r * (1 - ratio))
+        f = np.where(ratio > 0, np.minimum(f, 2 * r * ratio), f)
+        return np.where(r > 0, f, inf)
+    if atom in ("square", "fin", "ellipse"):
+        if atom == "square":
+            a = b = q[..., 0] / 2
+            angle = np.zeros_like(a)
+        elif atom == "fin":
+            a, b, angle = q[..., 0] / 2, q[..., 1] / 2, q[..., 2]
+        else:
+            a, b, angle = q[..., 0], q[..., 1], q[..., 2]
+        f = 2 * np.minimum(a, b)
+        c, s = np.cos(angle * np.pi / 180), np.sin(angle * np.pi / 180)
+        for dx, dy in sites:
+            x, y = c * dx + s * dy, -s * dx + c * dy   # into the shape's frame
+            with np.errstate(divide="ignore", invalid="ignore"):
+                d = _to_ellipse(x, y, 2 * a, 2 * b) if atom == "ellipse" else _to_rectangle(x, y, 2 * a, 2 * b)
+            f = np.minimum(f, d)
+        return np.where((a > 0) & (b > 0), f, inf)
+    if atom == "cross":
+        h, a = q[..., 0] / 2, q[..., 1] / 2
+        arms = [(h, a), (a, h)]
+        f = 2 * a
+        for dx, dy in sites:
+            for u in arms:
+                for v in arms:
+                    f = np.minimum(f, _to_rectangle(dx, dy, u[0] + v[0], u[1] + v[1]))
+        return np.where(a > 0, f, inf)
+    return np.full(q.shape[:-1], inf)
+
+
+def library_feature(L: Library, q) -> np.ndarray:
+    """The smallest feature of the library's atoms q, [..., parameters]."""
+    q = np.asarray(q, dtype=float)
+    if L.supercell:
+        return np.full(q.shape[:-1], np.inf)
+    return smallest_feature(L.atom, q, L.period, L.hexagonal)
+
+
+def candidates(L: Library, min_feature: float = 0.0) -> np.ndarray:
     """The atoms the choice searches: every combination of the parameters on a grid finer than the
-    library's (20 steps to an interval for one parameter, 8 for more), the last parameter fastest.
-    Returns [atoms, parameters]."""
+    library's (20 steps to an interval for one parameter, 8 for more), the last parameter fastest;
+    with min_feature (nm), only those whose smallest feature is at least that. Returns [atoms,
+    parameters]."""
     sub = 20 if len(L.params) == 1 else 8
     fine = []
     for g in L.params:
@@ -367,7 +456,18 @@ def candidates(L: Library) -> np.ndarray:
             for k in range(1 if last else sub):
                 f.append(g[i] + (0.0 if last else (g[i + 1] - g[i]) * k / sub))
         fine.append(f)
-    return np.array(list(itertools.product(*fine)))
+    qs = np.array(list(itertools.product(*fine)))
+    if min_feature > 0:
+        qs = qs[library_feature(L, qs) >= min_feature - 1e-9]
+    return qs
+
+
+def _searched(L: Library, min_feature: float) -> np.ndarray:
+    """The candidates within min_feature; none is an error (metasurface.hpp's choice is not ok)."""
+    qs = candidates(L, min_feature)
+    if qs.shape[0] == 0:
+        raise ValueError(f"no atom in the library has a smallest feature of {min_feature:g} nm or more")
+    return qs
 
 
 def amplitudes(L: Library, qs: np.ndarray, w_nm: float, channel: str) -> np.ndarray:
@@ -380,15 +480,17 @@ def amplitudes(L: Library, qs: np.ndarray, w_nm: float, channel: str) -> np.ndar
     return channel_amplitude(j, parse_channel(channel)) * np.sqrt(ne / ni)
 
 
-def choose(L: Library, design_nm: float, channel: str = "y>y", bins: int = 3600) -> np.ndarray:
+def choose(L: Library, design_nm: float, channel: str = "y>y", bins: int = 3600,
+           min_feature: float = 0.0) -> np.ndarray:
     """THE CHOICE OF META-ATOMS. For each of `bins` target phases psi, the atom whose amplitude in
     the design channel at normal incidence and the design wavelength, scaled so its square is the
     power transmitted (a sqrt(n_exit / n_incident)), is nearest e^{i psi}; searching every
     combination of the parameters on a grid finer than the library's (20 steps to an interval for
-    one parameter, 8 for more). Returns the atom's parameters per bin, [bins, parameters]."""
+    one parameter, 8 for more), and with min_feature (nm) only atoms whose smallest feature is at
+    least that. Returns the atom's parameters per bin, [bins, parameters]."""
     if L.supercell or not L.params:
         raise ValueError("no choice of atoms from a supercell library")
-    qs = candidates(L)
+    qs = _searched(L, min_feature)
     ts = amplitudes(L, qs, design_nm, channel)
     target = np.exp(2j * np.pi * (np.arange(bins) + 0.5) / bins)
     best = np.empty(bins, int)
@@ -411,15 +513,15 @@ def post_for(choice: np.ndarray, psi) -> np.ndarray:
     return atom_for(choice, psi)[..., 0]
 
 
-def choose_pair(L: Library, target_1, target_2, bins: int = 120) -> np.ndarray:
+def choose_pair(L: Library, target_1, target_2, bins: int = 120, min_feature: float = 0.0) -> np.ndarray:
     """THE CHOICE FOR TWO TARGETS, each (wavelength_nm, channel): for each pair of target phases
     (psi_1, psi_2), `bins` steps each, the atom whose scaled amplitudes minimize
     |a_1 - e^{i psi_1}|^2 + |a_2 - e^{i psi_2}|^2 among the candidates choose() searches
     (metasurface.hpp, choose_pair). Returns [bins, bins, parameters], psi_2 fastest."""
-    return choose_targets(L, [target_1, target_2], bins)
+    return choose_targets(L, [target_1, target_2], bins, min_feature)
 
 
-def choose_targets(L: Library, targets, bins: int) -> np.ndarray:
+def choose_targets(L: Library, targets, bins: int, min_feature: float = 0.0) -> np.ndarray:
     """THE CHOICE FOR ANY NUMBER OF TARGETS, each (wavelength_nm, channel): for each combination of
     target phases, `bins` steps each, the atom whose scaled amplitudes minimize
     |a_1 - e^{i psi_1}|^2 + ... + |a_K - e^{i psi_K}|^2 among the candidates choose() searches
@@ -428,7 +530,7 @@ def choose_targets(L: Library, targets, bins: int) -> np.ndarray:
     if L.supercell or not L.params:
         raise ValueError("no choice of atoms from a supercell library")
     K = len(targets)
-    qs = candidates(L)
+    qs = _searched(L, min_feature)
     a = [amplitudes(L, qs, w, ch) for w, ch in targets]
     e = np.exp(2j * np.pi * (np.arange(bins) + 0.5) / bins)
     best = np.empty((bins ** (K - 1), bins), int)
@@ -516,29 +618,29 @@ def sampling(posts_per_zone) -> np.ndarray:
     return np.where(n > 1, s, 0.0)
 
 
-# Libraries by file name, loaded once; choices and zone averages by library, design wavelength and
-# channel.
+# Libraries by file name, loaded once; choices and zone averages by library, design wavelength,
+# channel and smallest feature.
 @lru_cache(maxsize=None)
 def cached_library(path: str) -> Library:
     return load(path)
 
 
 @lru_cache(maxsize=None)
-def cached_choice(path: str, design_nm: float, channel: str = "y>y") -> np.ndarray:
-    return choose(cached_library(path), design_nm, channel)
+def cached_choice(path: str, design_nm: float, channel: str = "y>y", min_feature: float = 0.0) -> np.ndarray:
+    return choose(cached_library(path), design_nm, channel, min_feature=min_feature)
 
 
 @lru_cache(maxsize=None)
-def cached_zones(path: str, design_nm: float, channel: str = "y>y") -> Library:
-    return zone_average(cached_library(path), cached_choice(path, design_nm, channel))
+def cached_zones(path: str, design_nm: float, channel: str = "y>y", min_feature: float = 0.0) -> Library:
+    return zone_average(cached_library(path), cached_choice(path, design_nm, channel, min_feature))
 
 
 # The same for several targets, a tuple of (wavelength_nm, channel).
 @lru_cache(maxsize=None)
-def cached_targets_choice(path: str, targets: tuple, bins: int) -> np.ndarray:
-    return choose_targets(cached_library(path), list(targets), bins)
+def cached_targets_choice(path: str, targets: tuple, bins: int, min_feature: float = 0.0) -> np.ndarray:
+    return choose_targets(cached_library(path), list(targets), bins, min_feature)
 
 
 @lru_cache(maxsize=None)
-def cached_targets_zones(path: str, targets: tuple, bins: int, target: int) -> Library:
-    return zone_average_targets(cached_library(path), cached_targets_choice(path, targets, bins), target)
+def cached_targets_zones(path: str, targets: tuple, bins: int, target: int, min_feature: float = 0.0) -> Library:
+    return zone_average_targets(cached_library(path), cached_targets_choice(path, targets, bins, min_feature), target)

@@ -788,3 +788,22 @@ pairs. Solved directly, they differ from the interpolated lookup by 0.069 / 0.11
 0.40 / 0.65 / 0.74) at 750 / 850 / 960 nm: the stack's resonances are sharp on a 2.5 nm grid. The
 design orders barely move: 0.571 / 0.684 / 0.789 from the direct solves, against 0.551 / 0.683 /
 0.790 from the library. (2026-11-10.)
+
+**The smallest feature** (`atoms`, part 11; [METASURFACE.md](METASURFACE.md#the-smallest-feature)).
+`smallest_feature` gives the narrowest solid part, opening or gap to a neighboring atom, exactly,
+for every atom. Against a brute force (the least distance between outlines sampled at 1,500 points
+and their copies at every lattice site within two periods, the widths and openings by hand), 16
+atoms of all eight kinds in square and hexagonal lattices, fins and ellipses at 0°, 20°, 30°, 33°,
+57° and 75°, agree to 1.3 × 10⁻⁴ nm, always on the side the sampling allows (sampled outlines can
+only be farther apart). By hand: posts of radius 100 nm in a 300 nm hexagonal lattice, 100 nm; of
+130 nm in a square one, the 40 nm gap; a 230 × 100 nm fin, 70 nm from its neighbor; no atom, none;
+a stack, its tighter layer. The choice under a limit: a limit of 0 is the choice without one; the
+example posts chosen at 633 nm with an 80 nm limit, and for 532, 633 and 700 nm together, use only
+atoms of at least 80 nm, where without the limit some are under it; a limit no atom meets (200 nm)
+gives no choice. The port (`check_port.py`) computes the same feature for 40 random atoms of every
+kind in both lattices, identically (`msquery`'s `feature` query), and makes the same choices under a
+limit (`msquery feature=80`): posts at 633 nm and for three targets, the stack at 100 nm for three
+targets, identical in every bin and cell, the zone average within 4.7 × 10⁻¹⁶. In Optiland
+(`check_optiland.py`, part 5) the surface with `min_feature=150` carries the power of the choice
+made under that limit to 1.7 × 10⁻¹⁶, 0.12 from the unlimited one's, and mode `"supercell"`
+refuses a limit. (2026-11-11.)

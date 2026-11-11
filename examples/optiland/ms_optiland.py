@@ -136,13 +136,17 @@ class MetasurfaceInteractionModel(PhaseInteractionModel):
             pairs; then `design_um` and `channel` are not used, and the mode is "sampled" or
             "continuous", with each target's zone average (ms_library.zone_average_targets).
         bins: With targets, the steps of each target phase in the choice (bins^K cells).
+        min_feature: The smallest feature that can be made, in nm (0 for no limit): the choice
+            uses only atoms whose narrowest solid part, opening and gap to a neighbor are at least
+            this (ms_library.smallest_feature). Not with mode "supercell", whose zones were solved
+            from posts chosen without a limit.
     """
 
     interaction_type = "metasurface"
 
     def __init__(self, parent_surface, phase_profile, is_reflective=False, library="", design_um=0.633,
                  mode="supercell", channel="y>y", offset=0.0, lattice_azimuth=0.0, supercells=None,
-                 targets=None, bins=36, **kwargs):
+                 targets=None, bins=36, min_feature=0.0, **kwargs):
         if is_reflective:
             raise ValueError("a metasurface here transmits only")
         if mode not in MODES:
@@ -158,6 +162,10 @@ class MetasurfaceInteractionModel(PhaseInteractionModel):
         self.supercells = os.path.abspath(supercells or supercells_beside(library))
         self.targets = _parse_targets(targets) if targets else ()
         self.bins = int(bins)
+        self.min_feature = float(min_feature)
+        if self.min_feature > 0 and mode == "supercell":
+            raise ValueError('min_feature needs the mode "sampled", "continuous" or "local": the supercells were '
+                             'solved from posts chosen without a limit')
         lib = ms.cached_library(self.library)   # fail now, not mid-trace
         if self.targets:
             if mode not in ("sampled", "continuous"):
@@ -229,7 +237,7 @@ class MetasurfaceInteractionModel(PhaseInteractionModel):
         vp = np.zeros((n, 3), complex)
         if self.mode == "local":
             phase = be.to_numpy(self.phase_profile.get_phase(be.array(x), be.array(y), be.array(w_um)))
-            choice = ms.cached_choice(self.library, self.design_um * 1000, self.channel)
+            choice = ms.cached_choice(self.library, self.design_um * 1000, self.channel, self.min_feature)
             J, good = ms.jones(lib, w, ms.atom_for(choice, phase + self.offset), theta, azimuth)
             ok &= good
             vs, vp = from_lattice(J * np.exp(-1j * (phase + self.offset))[:, None])
@@ -285,20 +293,20 @@ class MetasurfaceInteractionModel(PhaseInteractionModel):
         """The zone average's Jones matrix for each ray: the design wavelength's, or with several
         targets, that of the target at the ray's wavelength (at none: not ok)."""
         if not self.targets:
-            Z = ms.cached_zones(self.library, self.design_um * 1000, self.channel)
+            Z = ms.cached_zones(self.library, self.design_um * 1000, self.channel, self.min_feature)
             return ms.jones(Z, w, 0.0, theta, azimuth)
         J = np.zeros((w.size, 4), complex)
         good = np.zeros(w.size, bool)
         for k, (wk, _) in enumerate(self.targets):
             at = np.abs(w - wk) < 1e-3
             if at.any():
-                Z = ms.cached_targets_zones(self.library, self.targets, self.bins, k + 1)
+                Z = ms.cached_targets_zones(self.library, self.targets, self.bins, k + 1, self.min_feature)
                 J[at], good[at] = ms.jones(Z, w[at], 0.0, theta[at], azimuth[at])
         return J, good
 
     def to_dict(self) -> dict:
         data = super().to_dict()
-        data.update({"targets": [list(t) for t in self.targets], "bins": self.bins})
+        data.update({"targets": [list(t) for t in self.targets], "bins": self.bins, "min_feature": self.min_feature})
         data.update({"library": self.library, "design_um": self.design_um, "mode": self.mode,
                      "channel": self.channel, "offset": self.offset, "lattice_azimuth": self.lattice_azimuth,
                      "supercells": self.supercells})
@@ -308,7 +316,7 @@ class MetasurfaceInteractionModel(PhaseInteractionModel):
 def add_metasurface(optic, library: str, design_um: float, coefficients, norm_radius: float,
                     mode: str = "supercell", channel: str = "y>y", offset: float = 0.0,
                     lattice_azimuth: float = 0.0, supercells: str | None = None, targets=None,
-                    bins: int = 36, **surface):
+                    bins: int = 36, min_feature: float = 0.0, **surface):
     """Adds a plane metasurface to `optic` (keywords as Optic.surfaces.add: index, thickness,
     material, is_stop, ...). Its design phase is phi = sum A_i rho^(2i) radians, rho = r /
     norm_radius, coefficients = [A_1, A_2, ...]: a diffractive surface's usual form, diffraction
@@ -324,6 +332,6 @@ def add_metasurface(optic, library: str, design_um: float, coefficients, norm_ra
     target.interaction_model = MetasurfaceInteractionModel(
         target, target.interaction_model.phase_profile, False, library=library, design_um=design_um,
         mode=mode, channel=channel, offset=offset, lattice_azimuth=lattice_azimuth, supercells=supercells,
-        targets=targets, bins=bins)
+        targets=targets, bins=bins, min_feature=min_feature)
     target.interaction_model.parent_surface = target
     return target

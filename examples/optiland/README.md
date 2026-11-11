@@ -12,6 +12,7 @@ gives the model.
 | `metalens.py` | An example lens, with what the metasurface does to it. |
 | `fin_metalens.py` | The same lens with turned fins: a geometric phase. |
 | `three_color_metalens.py` | A lens of stacked a-Si posts corrected at 750, 850 and 960 nm together. |
+| `feature_limit.py` | What a limit on the smallest feature costs the example posts and the stacked a-Si posts. |
 | `check_port.py` | The port against `metasurface.hpp`, value by value, through `engine/tools/msquery`. |
 | `check_optiland.py` | The surface against Optiland's own phase surface and against the RCWA engine solved at each ray's angles. |
 
@@ -22,6 +23,7 @@ also need the engine built (see the repository's README): `msquery`, `library` a
 python metalens.py
 python fin_metalens.py
 python three_color_metalens.py
+python feature_limit.py
 python check_port.py [msquery] [more libraries .csv ...]
 python check_optiland.py
 ```
@@ -68,6 +70,11 @@ wavelength does. A ray at a target wavelength gets that target's zone average, t
 averaged over every combination of target phases; a ray at any other wavelength is vignetted.
 `mode` is then `"sampled"` or `"continuous"`. See
 [Stacked layers for three wavelengths](../../docs/METASURFACE.md#stacked-layers-for-three-wavelengths).
+
+**Fabrication limits.** `min_feature=` (nm) makes the choice use only atoms whose narrowest post,
+wall, hole or gap to a neighbor is at least that, for one target or several; every mode but
+`"supercell"` takes it. `feature_limit.py` prints what a limit costs the example posts and the
+stacked a-Si posts. See [The smallest feature](../../docs/METASURFACE.md#the-smallest-feature).
 
 **How it fits into Optiland.** Optiland's phase surface already deflects each ray by the phase
 gradient and adds the phase to its path. `MetasurfaceInteractionModel` keeps that and replaces the

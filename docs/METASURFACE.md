@@ -297,6 +297,46 @@ is a next step.
 In Optiland the surface takes the channel as `channel=` (`examples/optiland`); `msquery` takes it
 as a last argument to `choice` and `zone`.
 
+### The smallest feature
+
+A lens can only use atoms that can be made. Every choice (one target, two, or any number) takes a
+limit, `min_feature` in nm, and searches only the atoms whose **smallest feature** is at least
+that. A limit applied after the choice would leave holes in the phase; inside the choice, every
+target phase gets the best atom that can be made.
+
+The smallest feature is the least of:
+- **the solid widths:** a post's diameter, a ring's wall and outer diameter, a square's or fin's
+  narrower side, a cross's arm, an ellipse's minor axis, the wall between two holes;
+- **the openings:** a hole's diameter, a ring's hole;
+- **the gaps:** the least distance from the atom to its copy at each neighboring site (4 by
+  symmetry in a square lattice, 6 in a hexagonal one), exact for every atom, turned fins and
+  ellipses included.
+
+A stack takes the tighter of its two layers. A site with no atom has nothing to make, so it is
+always allowed. Aspect ratio (height over the smallest feature) is not part of the limit: a
+library has one height, so the limit sets it, as the tables below say.
+
+| TiO₂ posts 700 nm tall, 300 nm lattice, chosen at 633 nm | Atoms searched | Design order |
+|---|---|---|
+| no limit (smallest used: 44 nm) | 801 | 0.964 |
+| 60 nm | 721 | 0.961 |
+| 70 nm | 641 | 0.942 |
+| 80 nm | 561 | 0.896 |
+| 90 nm | 481 | 0.816 |
+| 100 nm | 401 | 0.694 |
+| 110 nm | 321 | 0.530 |
+
+Without a limit the choice uses radii 30–128 nm, so the widest posts stand 44 nm apart. An 80 nm
+limit keeps radii 40–110 nm, and 100 nm keeps 50–100 nm. A limit of a fifth of the period costs
+almost nothing; a third of it costs over a quarter of the light.
+
+In C++ the limit is the last argument of `choose`, `choose_pair` and `choose_targets` and of the
+`Cache`'s choices; `msquery feature=<nm>` applies it to every choice it answers, and its `feature`
+query gives any atom's smallest feature. In Python it is `min_feature=` on the same functions
+(`ms_library.smallest_feature`), and in Optiland `min_feature=` on the surface, in every mode but
+`"supercell"`, whose zones were solved from posts chosen without a limit.
+`examples/optiland/feature_limit.py` prints the tables here.
+
 ## Choosing atoms for two targets
 
 A lens corrected for two wavelengths needs, at each point, one phase at the first wavelength and
@@ -343,8 +383,9 @@ inner radius 0.1–0.8 of the outer. Crosses: arms 120–290 nm long and 40–12
 the ring's wall, its hole and the gap to the next ring. Wavelengths close together are harder,
 since their phases are more alike. These choices take no account of fabrication: the full ring
 grid has walls 12 nm thick and gaps of 10 nm, and pillars 1.4–2 µm tall with 40 nm features are
-very high aspect ratios. A minimum feature in the choice itself, and the atoms' response at
-oblique incidence, are next.
+very high aspect ratios. The choice can now hold to a minimum feature itself
+([The smallest feature](#the-smallest-feature)); the atoms' response at oblique incidence is
+next.
 
 `msquery` answers `pair` and `pairzone` queries; `check_port.py` checks the port's choice for two
 targets and both design orders against it.
@@ -421,6 +462,25 @@ chosen pair solved directly they are 0.571 / 0.684 / 0.789, since the errors sca
 largely average out over a zone. A finer library, or a choice restricted to the stored radii, would
 remove them.
 
+**Under a fabrication limit** ([The smallest feature](#the-smallest-feature)). The library's radii
+already keep every feature at 80 nm or more. Raising the limit costs the stack little:
+
+| Smallest feature | Pairs searched | 750 / 850 / 960 nm | 850 nm alone | Tallest post's aspect ratio |
+|---|---|---|---|---|
+| 80 nm (the library) | 148,225 | 0.551 / 0.683 / 0.790 | 0.976 | 14:1 |
+| 90 nm | 124,609 | 0.543 / 0.681 / 0.784 | 0.974 | 12:1 |
+| 100 nm | 103,041 | 0.535 / 0.668 / 0.774 | 0.971 | 11:1 |
+| 110 nm | 83,521 | 0.525 / 0.658 / 0.760 | 0.967 | 10:1 |
+| 120 nm | 66,049 | 0.507 / 0.647 / 0.740 | 0.962 | 9:1 |
+| 130 nm | 50,625 | 0.449 / 0.608 / 0.722 | 0.955 | 8.5:1 |
+
+Up to 120 nm each 10 nm costs 0.01–0.02 at each wavelength; at 130 nm the loss quickens, to 0.06
+at 750 nm. The stack holds up far better than single posts. At a limit of a third of the period
+(130 nm here, 100 nm for the TiO₂ posts above), the stack chosen at 850 nm alone still reaches
+0.955, while the posts fall to 0.694. With two radii at each site, many pairs give nearly the same
+phases, and the limit removes only some of them. The aspect ratio is the 1100 nm layer's height
+over the limit.
+
 **Misaligned layers.** The layers are patterned in separate steps. In a periodic array a sideways
 shift of one layer changes nothing at normal incidence; in a lens it matters where neighboring
 sites use quite different pairs (15–31% of neighbors in the lenses below), since a shifted post then
@@ -459,8 +519,13 @@ measured a-Si index.
   average, with or without the sampling factor.
 - **Several targets in a lens.** The choice, its design orders and the Optiland surface take any
   number of targets. Each target's efficiency is the design order averaged over every combination
-  of target phases, not the lens's own combinations (within 0.02 for the example). A minimum
-  feature size in the choice itself and the stack at oblique incidence come next.
+  of target phases, not the lens's own combinations (within 0.02 for the example). The stack at
+  oblique incidence comes next.
+- **Fabrication limits.** The choice holds to a minimum feature, but not to an aspect ratio. It
+  takes each atom against copies of itself. For round atoms that is enough: two different
+  neighbors are P − r₁ − r₂ apart, the mean of each one's gap to its own copy, so they meet the
+  limit too. Fins or ellipses turned differently at neighboring sites can come closer than
+  either does to its own copy; that gap is not checked.
 - **Interpolating fin angles in a turning frame** (above).
 - **Light outside the design order** is dropped rather than traced, and coupling between
   neighboring zones is ignored. A full-wave check of a finished lens against the ray trace remains

@@ -35,6 +35,7 @@
 #include <cstdio>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -434,15 +435,129 @@ inline cd channel_amplitude(const Jones& j, const Channel& ch) {
 // transmission together. Tabulated over psi in `bins` steps, searching every combination of the
 // parameters on a grid finer than the library's: 20 steps to each of its intervals for a library
 // of one parameter, 8 for more. For a fin library in a circular channel the search finds both the
-// width that converts best and the angle that gives the phase.
+// width that converts best and the angle that gives the phase. Every choice takes min_feature
+// (nm, 0 for none): it searches only the atoms whose smallest feature is at least that, so a
+// fabrication limit is part of the choice, not a cut made after it; a choice from none is not ok.
 struct Choice {
     std::vector<std::vector<double>> atoms;  // per phase bin, the atom's parameters
     bool ok = false;
 };
 
+// THE SMALLEST FEATURE of an atom in its lattice: the narrowest part of it that must be made,
+// solid or empty. That is the least of
+//   its solid widths   a post's diameter, a ring's wall (r (1 - ratio)) and outer diameter, a
+//                      square's or fin's narrower side, a cross's arm width, an ellipse's minor
+//                      axis, the wall between two holes;
+//   its openings       a hole's diameter, a ring's hole;
+//   its gaps           the least distance between the atom and its copy at each neighboring
+//                      lattice site (square: the 4 sites along the sides and the diagonals, by
+//                      symmetry; hexagonal: the 6 of the first two rings), exactly, for every
+//                      atom: translates of a convex shape K are dist(d, K - K) apart, K - K being
+//                      K doubled for the centrally symmetric shapes here; a cross is two arms,
+//                      each pair's difference again a rectangle.
+// A stack takes the least over its two layers. An atom of size 0 (no atom, or a layer left empty)
+// has nothing to make: its features are infinite, and so is a supercell's (not an atom). A ray
+// tracer's choice can then leave out every atom whose smallest feature is under what can be
+// made, min_feature below.
+namespace detail {
+
+// The distance from (x, y) to the centered rectangle of half sides a, b (0 inside).
+inline double to_rectangle(double x, double y, double a, double b) {
+    return std::hypot(std::max(0.0, std::abs(x) - a), std::max(0.0, std::abs(y) - b));
+}
+
+// The distance from (x, y) to the centered ellipse of semi-axes a along x and b along y (0
+// inside): the nearest point (a cos t, b sin t) in the first quadrant, where the distance's
+// derivative in t, x a sin t - y b cos t + (b^2 - a^2) sin t cos t, changes sign once; found by
+// bisection, a fixed 200 steps so that a port finds the same.
+inline double to_ellipse(double x, double y, double a, double b) {
+    x = std::abs(x);
+    y = std::abs(y);
+    if ((x / a) * (x / a) + (y / b) * (y / b) <= 1) return 0;
+    double lo = 0, hi = kPi / 2;
+    for (int k = 0; k < 200; ++k) {
+        const double t = 0.5 * (lo + hi);
+        if (x * a * std::sin(t) - y * b * std::cos(t) + (b * b - a * a) * std::sin(t) * std::cos(t) < 0) lo = t;
+        else hi = t;
+    }
+    const double t = 0.5 * (lo + hi);
+    return std::hypot(x - a * std::cos(t), y - b * std::sin(t));
+}
+
+// (x, y) turned by -angle degrees: into the frame of a shape turned by angle.
+inline void unturn(double angle, double* x, double* y) {
+    const double c = std::cos(angle * kPi / 180), s = std::sin(angle * kPi / 180);
+    const double u = c * *x + s * *y, v = -s * *x + c * *y;
+    *x = u;
+    *y = v;
+}
+
+// The neighboring lattice sites, one of each pair +-d.
+inline std::vector<std::array<double, 2>> neighbors(double period, bool hexagonal) {
+    const double P = period, h = std::sqrt(3.0) / 2;
+    if (hexagonal) return {{P, 0}, {P / 2, P * h}, {-P / 2, P * h}, {0, 2 * P * h}, {1.5 * P, P * h}, {1.5 * P, -P * h}};
+    return {{P, 0}, {0, P}, {P, P}, {P, -P}};
+}
+
+}  // namespace detail
+
+inline double smallest_feature(const std::string& atom, const std::vector<double>& q, double period, bool hexagonal) {
+    const double inf = std::numeric_limits<double>::infinity();
+    const auto sites = detail::neighbors(period, hexagonal);
+    // A round atom of radius r: its diameter (solid, or a hole's opening) and the wall or gap
+    // between it and its neighbors.
+    const auto round = [&](double r) {
+        if (!(r > 0)) return inf;
+        double f = 2 * r;
+        for (const auto& d : sites) f = std::min(f, std::hypot(d[0], d[1]) - 2 * r);
+        return f;
+    };
+    if (atom == "post" || atom == "hole") return round(q.at(0));
+    if (atom == "stack") return std::min(round(q.at(0)), round(q.at(1)));
+    if (atom == "ring") {
+        const double r = q.at(0), ratio = q.at(1);
+        if (!(r > 0)) return inf;
+        double f = std::min(round(r), r * (1 - ratio));
+        if (ratio > 0) f = std::min(f, 2 * r * ratio);
+        return f;
+    }
+    if (atom == "square" || atom == "fin" || atom == "ellipse") {
+        // Half sides (or semi-axes) a along the shape's axis, b across, turned by angle.
+        double a, b, angle = 0;
+        if (atom == "square") a = b = q.at(0) / 2;
+        else if (atom == "fin") a = q.at(0) / 2, b = q.at(1) / 2, angle = q.at(2);
+        else a = q.at(0), b = q.at(1), angle = q.at(2);
+        if (!(a > 0 && b > 0)) return inf;
+        double f = 2 * std::min(a, b);
+        for (const auto& d : sites) {
+            double x = d[0], y = d[1];
+            detail::unturn(angle, &x, &y);
+            f = std::min(f, atom == "ellipse" ? detail::to_ellipse(x, y, 2 * a, 2 * b) : detail::to_rectangle(x, y, 2 * a, 2 * b));
+        }
+        return f;
+    }
+    if (atom == "cross") {
+        // Two arms, half sides (h, a) along x and (a, h) along y; the difference of two arms is a
+        // rectangle of their half sides summed.
+        const double h = q.at(0) / 2, a = q.at(1) / 2;
+        if (!(a > 0)) return inf;
+        const double arms[2][2] = {{h, a}, {a, h}};
+        double f = 2 * a;
+        for (const auto& d : sites)
+            for (const auto& u : arms)
+                for (const auto& v : arms) f = std::min(f, detail::to_rectangle(d[0], d[1], u[0] + v[0], u[1] + v[1]));
+        return f;
+    }
+    return inf;  // a supercell, or an atom without a rule
+}
+
+inline double smallest_feature(const Library& L, const std::vector<double>& q) {
+    return L.supercell ? std::numeric_limits<double>::infinity() : smallest_feature(L.atom, q, L.period, L.hexagonal);
+}
+
 // The atoms the choice searches: every combination of the parameters on the finer grid, the last
-// parameter fastest.
-inline std::vector<std::vector<double>> candidates(const Library& L) {
+// parameter fastest; with min_feature (nm), only those whose smallest feature is at least that.
+inline std::vector<std::vector<double>> candidates(const Library& L, double min_feature = 0) {
     const int sub = L.params.size() == 1 ? 20 : 8;
     std::vector<std::vector<double>> fine;  // each parameter's finer grid
     for (const auto& g : L.params) {
@@ -461,6 +576,12 @@ inline std::vector<std::vector<double>> candidates(const Library& L) {
                 next.back().push_back(x);
             }
         qs = next;
+    }
+    if (min_feature > 0) {
+        std::vector<std::vector<double>> kept;
+        for (auto& q : qs)
+            if (smallest_feature(L, q) >= min_feature - 1e-9) kept.push_back(std::move(q));
+        qs = std::move(kept);
     }
     return qs;
 }
@@ -481,10 +602,11 @@ inline bool amplitudes(const Library& L, const std::vector<std::vector<double>>&
     return true;
 }
 
-inline Choice choose(const Library& L, double design_nm, const Channel& ch = Channel{}, int bins = 3600) {
+inline Choice choose(const Library& L, double design_nm, const Channel& ch = Channel{}, int bins = 3600, double min_feature = 0) {
     Choice c;
     if (L.params.empty() || L.supercell) return c;
-    const auto qs = candidates(L);
+    const auto qs = candidates(L, min_feature);
+    if (qs.empty()) return c;  // nothing can be made
     std::vector<cd> ts;
     if (!amplitudes(L, qs, design_nm, ch, &ts)) return c;
     c.atoms.resize(size_t(bins));
@@ -542,12 +664,13 @@ struct MultiChoice {
     bool ok = false;
 };
 
-inline MultiChoice choose_targets(const Library& L, const std::vector<Target>& targets, int bins) {
+inline MultiChoice choose_targets(const Library& L, const std::vector<Target>& targets, int bins, double min_feature = 0) {
     MultiChoice c;
     c.targets = targets;
     const size_t K = targets.size();
     if (L.params.empty() || L.supercell || bins < 1 || K == 0) return c;
-    const auto qs = candidates(L);
+    const auto qs = candidates(L, min_feature);
+    if (qs.empty()) return c;
     std::vector<std::vector<cd>> a(K);
     for (size_t k = 0; k < K; ++k)
         if (!amplitudes(L, qs, targets[k].wavelength_nm, targets[k].channel, &a[k])) return c;
@@ -594,8 +717,8 @@ inline const std::vector<double>& atom_for(const MultiChoice& c, const std::vect
     return c.atoms[cell];
 }
 
-inline PairChoice choose_pair(const Library& L, const Target& t1, const Target& t2, int bins = 120) {
-    MultiChoice m = choose_targets(L, {t1, t2}, bins);
+inline PairChoice choose_pair(const Library& L, const Target& t1, const Target& t2, int bins = 120, double min_feature = 0) {
+    MultiChoice m = choose_targets(L, {t1, t2}, bins, min_feature);
     PairChoice c;
     c.bins = m.bins;
     c.atoms = std::move(m.atoms);
@@ -711,9 +834,10 @@ inline double sampling(double posts_per_zone) {
     return std::sin(u) / u;
 }
 
-// Libraries by file name, loaded once; choices and zone averages by library, design wavelength and
-// channel, made once. A host may call from several threads: the caches are filled under a lock and
-// never changed after; what they hand out is shared and read only.
+// Libraries by file name, loaded once; choices and zone averages by library, design wavelength,
+// channel and smallest feature (min_feature, nm, 0 for none), made once. A host may call from
+// several threads: the caches are filled under a lock and never changed after; what they hand out
+// is shared and read only.
 class Cache {
 public:
     std::shared_ptr<const Library> library(const std::string& path) {
@@ -722,46 +846,50 @@ public:
         if (!p) p = load(path);
         return p;
     }
-    std::shared_ptr<const Choice> choice(const std::shared_ptr<const Library>& L, double design_nm, const Channel& ch = Channel{}) {
+    std::shared_ptr<const Choice> choice(const std::shared_ptr<const Library>& L, double design_nm, const Channel& ch = Channel{},
+                                         double min_feature = 0) {
         std::lock_guard<std::mutex> lock(m_);
-        auto& p = choices_[{L.get(), design_nm, ch.name}];
-        if (!p) p = std::make_shared<Choice>(choose(*L, design_nm, ch));
+        auto& p = choices_[{L.get(), design_nm, ch.name, min_feature}];
+        if (!p) p = std::make_shared<Choice>(choose(*L, design_nm, ch, 3600, min_feature));
         return p;
     }
-    std::shared_ptr<const Library> zones(const std::shared_ptr<const Library>& L, double design_nm, const Channel& ch = Channel{}) {
-        const auto c = choice(L, design_nm, ch);
+    std::shared_ptr<const Library> zones(const std::shared_ptr<const Library>& L, double design_nm, const Channel& ch = Channel{},
+                                         double min_feature = 0) {
+        const auto c = choice(L, design_nm, ch, min_feature);
         std::lock_guard<std::mutex> lock(m_);
-        auto& p = zones_[{L.get(), design_nm, ch.name}];
+        auto& p = zones_[{L.get(), design_nm, ch.name, min_feature}];
         if (!p) p = zone_average(*L, *c);
         return p;
     }
-    std::shared_ptr<const PairChoice> pair_choice(const std::shared_ptr<const Library>& L, const Target& t1, const Target& t2) {
+    std::shared_ptr<const PairChoice> pair_choice(const std::shared_ptr<const Library>& L, const Target& t1, const Target& t2,
+                                                  double min_feature = 0) {
         std::lock_guard<std::mutex> lock(m_);
-        auto& p = pairs_[{L.get(), t1.wavelength_nm, t1.channel.name, t2.wavelength_nm, t2.channel.name, 0}];
-        if (!p) p = std::make_shared<PairChoice>(choose_pair(*L, t1, t2));
+        auto& p = pairs_[{L.get(), t1.wavelength_nm, t1.channel.name, t2.wavelength_nm, t2.channel.name, 0, min_feature}];
+        if (!p) p = std::make_shared<PairChoice>(choose_pair(*L, t1, t2, 120, min_feature));
         return p;
     }
     // The design order of target 1 or 2.
-    std::shared_ptr<const Library> pair_zones(const std::shared_ptr<const Library>& L, const Target& t1, const Target& t2, int target) {
-        const auto c = pair_choice(L, t1, t2);
+    std::shared_ptr<const Library> pair_zones(const std::shared_ptr<const Library>& L, const Target& t1, const Target& t2, int target,
+                                              double min_feature = 0) {
+        const auto c = pair_choice(L, t1, t2, min_feature);
         std::lock_guard<std::mutex> lock(m_);
-        auto& p = pair_zones_[{L.get(), t1.wavelength_nm, t1.channel.name, t2.wavelength_nm, t2.channel.name, target}];
+        auto& p = pair_zones_[{L.get(), t1.wavelength_nm, t1.channel.name, t2.wavelength_nm, t2.channel.name, target, min_feature}];
         if (!p) p = zone_average(*L, *c, target);
         return p;
     }
     std::shared_ptr<const MultiChoice> targets_choice(const std::shared_ptr<const Library>& L, const std::vector<Target>& targets,
-                                                      int bins) {
+                                                      int bins, double min_feature = 0) {
         std::lock_guard<std::mutex> lock(m_);
-        auto& p = multi_[{L.get(), targets_key(targets), bins, 0}];
-        if (!p) p = std::make_shared<MultiChoice>(choose_targets(*L, targets, bins));
+        auto& p = multi_[{L.get(), targets_key(targets), bins, 0, min_feature}];
+        if (!p) p = std::make_shared<MultiChoice>(choose_targets(*L, targets, bins, min_feature));
         return p;
     }
     // The design order of target k (1 to K).
     std::shared_ptr<const Library> targets_zones(const std::shared_ptr<const Library>& L, const std::vector<Target>& targets, int bins,
-                                                 int target) {
-        const auto c = targets_choice(L, targets, bins);
+                                                 int target, double min_feature = 0) {
+        const auto c = targets_choice(L, targets, bins, min_feature);
         std::lock_guard<std::mutex> lock(m_);
-        auto& p = multi_zones_[{L.get(), targets_key(targets), bins, target}];
+        auto& p = multi_zones_[{L.get(), targets_key(targets), bins, target, min_feature}];
         if (!p) p = zone_average(*L, *c, target);
         return p;
     }
@@ -776,11 +904,11 @@ private:
         }
         return s;
     }
-    using MultiKey = std::tuple<const Library*, std::string, int, int>;
+    using MultiKey = std::tuple<const Library*, std::string, int, int, double>;
     std::map<MultiKey, std::shared_ptr<const MultiChoice>> multi_;
     std::map<MultiKey, std::shared_ptr<const Library>> multi_zones_;
-    using Key = std::tuple<const Library*, double, std::string>;
-    using PairKey = std::tuple<const Library*, double, std::string, double, std::string, int>;
+    using Key = std::tuple<const Library*, double, std::string, double>;
+    using PairKey = std::tuple<const Library*, double, std::string, double, std::string, int, double>;
     std::mutex m_;
     std::map<std::string, std::shared_ptr<const Library>> libs_;
     std::map<Key, std::shared_ptr<const Choice>> choices_;
