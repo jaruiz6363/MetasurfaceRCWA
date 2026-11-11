@@ -50,15 +50,11 @@ posts delay light by a phase that grows steadily along x: φ(x) = G·x, with G t
 radians per unit length. Light passing at x + Δx is delayed by G·Δx more than light at x, so the
 wavefront coming out is tilted:
 
-```
-   incoming wavefront (flat)          outgoing wavefront (tilted)
+![Side view: posts on glass widen from left to right; a flat wavefront enters from below and leaves tilted, lagging on the right, and the ray bends toward the side delayed more](images/phase_ray_angle.svg)
 
-   ----------------------                      /
-                                            /      the side delayed more
-   |  |  |  |  |  |  |  |  posts,         /        lags behind, so the
-   .  o  o  O  O  @  @  #  wider to     /          wavefront tilts and the
-   =======================  the right   ->  ray    ray bends toward it
-```
+*Side view. The posts' delay grows steadily from left to right, so the wavefront leaving them is
+tilted, and the ray, which runs perpendicular to the wavefront, bends toward the side delayed
+more. The tilt is exaggerated.*
 
 The tilt is set by matching the phase along the surface on both sides. Light arriving at angle θᵢ
 in a medium of index nᵢ leaves at angle θₜ in a medium of index nₜ with
