@@ -743,3 +743,44 @@ wavelength and 633 nm) and both design orders against `msquery`. The posts, fins
 rings and 700 nm-tall crosses give identical choices in all 14,400 pairs, and design orders that
 agree to 6 × 10⁻¹⁶. Libraries with θ = 0 only are now looked up at θ = 0 rather than missed.
 (2026-11-10.)
+
+**Stacked posts** (`atoms`, parts 1–3 and 9; [METASURFACE.md](METASURFACE.md#stacked-layers-for-three-wavelengths)).
+`atom=stack` is two layers of round posts (500 and 300 nm tall here, 400 nm spacer) in the top
+medium. It folds by C4v like round posts: azimuths 105°, 60° and 330° against direct solves, at
+θ = 20° and 0°, to 6.4 × 10⁻¹¹ (the 10 decimals written), and θ = 0 against θ = 0.01° to 1 × 10⁻⁶. A stack
+whose second layer is empty must be its first layer followed by the top medium, as thick as the
+spacer and the second layer: the single post's Jones matrix times e^{i kz d}. It is, to 1.2 × 10⁻¹⁵,
+light from the substrate and from the top, at θ = 0 and 20°; this checks the order of the layers
+both ways.
+
+**The choice for any number of targets** (`atoms`, part 10). With the example posts, 12 steps per
+target: one target gives `choose()` atom for atom; 633 nm three times gives the one-target choice
+along the diagonal; for 532, 633 and 700 nm no cell's atom costs more than any of the three
+one-target choices; and two targets give `choose_pair`'s atoms and design orders exactly
+(`choose_pair` is now the case K = 2). The port (`check_port.py`) compares the three-target choice
+and each target's design order against `msquery` for every library of three wavelengths: posts and
+fins (532, 633, 700 nm) and the stack (750, 850, 960 nm) give identical choices in every cell and
+design orders within 3.3 × 10⁻¹⁶. (2026-11-10.)
+
+**Two layers modeled against solved whole** (`engine/tools/stacked`). a-Si posts (3.63) 1000 nm
+tall in oxide (1.4525), 400 nm lattice, 850 nm, radii 40–160 nm every 10 (169 pairs), orders −6..6:
+
+| Spacer | t₁ t₂ e^{iks} against the whole: worst / rms | with the bounces: worst / rms |
+|---|---|---|
+| 300 nm | 0.23 / 0.069 | 5.4 × 10⁻² / 6.3 × 10⁻³ |
+| 600 nm | 0.25 / 0.068 | 1.6 × 10⁻³ / 1.9 × 10⁻⁴ |
+| 1000 nm | 0.23 / 0.061 | 7.8 × 10⁻⁶ / 1.7 × 10⁻⁶ |
+| 2000 nm | 0.72 / 0.083 | 2.5 × 10⁻¹⁰ / 2.2 × 10⁻¹¹ |
+
+The non-interacting product is not good enough at these spacings; with the bounces between the
+layers the model is exact once the evanescent orders have died in the spacer. For the 500 + 1100 nm
+design (720 nm spacer, complex indices, three wavelengths) every one of the 1,464 pairs its
+three-target choice used, from radii on a 2.5 nm grid, was solved whole: the model agrees to
+1.4 × 10⁻³ and the design orders to three decimals (0.550 / 0.682 / 0.780).
+
+**The example stack library between its radii.** The three-target choice from
+`examples/libraries/asi_stack_nir.csv` (36 steps per target, interpolated candidates) uses 21,723
+pairs. Solved directly, they differ from the interpolated lookup by 0.069 / 0.11 / 0.048 rms (worst
+0.40 / 0.65 / 0.74) at 750 / 850 / 960 nm: the stack's resonances are sharp on a 2.5 nm grid. The
+design orders barely move: 0.571 / 0.684 / 0.789 from the direct solves, against 0.551 / 0.683 /
+0.790 from the library. (2026-11-10.)

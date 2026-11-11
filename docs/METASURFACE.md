@@ -355,20 +355,104 @@ case K = 2, and `zone_average(L, choice, k)` gives target k's design order. `msq
 `targets` and `targetzone`. The work is bins^K times the candidates: three targets in 36 steps over
 the example stack's 385 × 385 candidates take about 80 s in the Python port.
 
-**Stacked layers.** `examples/libraries/asi_stack_nir.csv` is a stack of amorphous-silicon posts
-(index 3.70 + 0.01i, 3.63 + 0.003i, 3.58 + 0.001i at 750, 850 and 960 nm, typical published
-values, not a measured film) in oxide (1.45), 400 nm square lattice, layers 500 and 1100 nm tall
-with a 720 nm spacer, radii 40–160 nm in both (features of at least 80 nm), normal incidence only.
-It is for a lens corrected at 750, 850 and 960 nm, where the best single layer of posts found reaches only about
-0.46 / 0.41 / 0.63 in the design orders (posts 1500 nm tall in air).
+## Stacked layers for three wavelengths
+
+**The goal.** A lens corrected at 750, 850 and 960 nm: three discrete wavelengths, chosen together
+(`choose_targets`, above). Efficiencies below are design orders at normal incidence, from the
+zone average over every combination of the three target phases, without the sampling factor.
+
+**Why amorphous silicon in the near infrared.** a-Si has an index near 3.6–3.7 there (here
+3.70 + 0.01i, 3.63 + 0.003i, 3.58 + 0.001i at 750, 850 and 960 nm: typical published values for
+hydrogenated a-Si, not a measured film), so its posts reach 2π at about half the height of TiO₂.
+In the visible it absorbs: chosen for 532 and 633 nm together, a-Si rings 500 nm tall reach
+0.07 / 0.36 with a typical film (532 nm: 4.5 + 0.45i) and 0.29 / 0.68 with a low-loss film
+(4.0 + 0.10i), against 0.86 / 0.91 for TiO₂ rings 1400 nm tall. From 750 to 960 nm a-Si posts reach
+0.80–0.97 at any one wavelength.
+
+**One layer is not enough.** One adjustable size per site against three target phases. Square
+lattice 400 nm (under λ/n of the glass at 750 nm), atoms in air on glass:
+
+| One layer | Smallest feature | 750 / 850 / 960 nm |
+|---|---|---|
+| rings 1100 nm | none (walls to 12 nm) | 0.46 / 0.52 / 0.68 |
+| rings 1100 nm | 60 nm | 0.37 / 0.35 / 0.43 |
+| rings 1100 nm | 80 nm | 0.20 / 0.16 / 0.20 |
+| posts 1500 nm | 80 nm | 0.46 / 0.41 / 0.63 |
+| crosses 1500 nm | 80 nm | 0.25 / 0.58 / 0.63 |
+| posts 900, 1100, 1300, 1800 nm | 80 nm | 0.23–0.36 / 0.41–0.50 / 0.43–0.59 |
+
+The smallest feature is the narrowest wall, hole, post or gap. An 80 nm limit leaves 6% of the ring
+shapes in a 400 nm cell. Any two of the three wavelengths do better, 0.6–0.8 each.
+
+**Two layers** (`atom=stack`): two layers of round posts on the same sites, in oxide (1.45), with an
+oxide spacer; radii 40–160 nm in each (features of at least 80 nm). Each site has two sizes. With
+the layers modeled as below and scanned over heights 400–1400 nm and spacers 600–900 nm:
+
+| Layers | 750 / 850 / 960 nm | Tallest post (aspect ratio at 80 nm) |
+|---|---|---|
+| 500 + 800 nm | 0.51 / 0.50 / 0.72 | 800 nm (10:1) |
+| 500 + 1100 nm | 0.55 / 0.68 / 0.78 | 1100 nm (14:1) |
+| 500 + 1200 nm | 0.55 / 0.69 / 0.79 | 1200 nm (15:1) |
+| 500 + 1300 nm | 0.59 / 0.60 / 0.77 | 1300 nm (16:1) |
+
+The best spacer in 600–900 nm is taken (720 nm for 500 + 1100); any in that range changes these by
+about 0.01. A short layer with a tall one works best: their delays change differently with
+wavelength. The loss is light not transmitted (|t|² ≈ 0.63 at 750 nm, mostly reflected near
+resonances), not the phase.
+
+**Modeling the two layers.** Zhou et al. (2018; check 10) design stacks as non-interacting,
+t = t₁ t₂ e^{iks}. At these spacings that is off by 0.06 rms, and by up to 0.7, against both layers
+solved together. With the light bouncing between them,
+t = t₁ t₂ e^{iks} / (1 − r₁ r₂ e^{2iks}) (r each layer's reflection, s the spacer, k in the spacer),
+it agrees to 2 × 10⁻³ at a 600 nm spacer and 8 × 10⁻⁶ at 1000 nm (CHECKS.md, check 12). The scan
+above used that model; the library solves every pair whole and needs no model.
+
+**The example library** (`examples/libraries/asi_stack_nir.csv`, 14,406 solves, 7 minutes):
+
+```
+library atom=stack radius1=40:160:2.5 radius2=40:160:2.5 period=400 height=500 spacer=720         height2=1100 post=3.70+0.01i,3.63+0.003i,3.58+0.001i substrate=1.4542,1.4525,1.4510         top=1.4542,1.4525,1.4510 wavelengths=750,850,960 orders=6 out=asi_stack_nir.csv
+```
+
+The three-target choice from it (36 steps per target, 148,225 interpolated candidates) gives
+0.551 / 0.683 / 0.790. Interpolating between radii 2.5 nm apart is poor near the stack's sharp
+resonances: for the 21,723 pairs the choice uses, the interpolated transmission differs from a
+direct solve by 0.05–0.11 rms and up to 0.74. The design orders hardly change, though: with every
+chosen pair solved directly they are 0.571 / 0.684 / 0.789, since the errors scatter in phase and
+largely average out over a zone. A finer library, or a choice restricted to the stored radii, would
+remove them.
+
+**Misaligned layers.** The layers are patterned in separate steps. In a periodic array a sideways
+shift of one layer changes nothing at normal incidence; in a lens it matters where neighboring
+sites use quite different pairs (15–31% of neighbors in the lenses below), since a shifted post then
+sits partly over its neighbor. Modeled locally periodically at every point (the pair that overlaps
+there), a lens 1 mm across, the shift averaged over its direction, 500 + 1100 nm:
+
+| Shift | f = 2 mm (NA 0.24) | f = 5 mm (NA 0.10) |
+|---|---|---|
+| none | 0.57 / 0.69 / 0.79 | 0.60 / 0.72 / 0.80 |
+| 50 nm | 0.55 / 0.66 / 0.75 | 0.59 / 0.70 / 0.78 |
+| 100 nm | 0.52 / 0.63 / 0.72 | 0.57 / 0.68 / 0.76 |
+| 200 nm | 0.47 / 0.57 / 0.65 | 0.55 / 0.64 / 0.72 |
+
+Overlay of 10–50 nm, typical of lithography, costs 0.01–0.03.
+
+**Published work.** Zhou et al. (Nano Lett. 2018) stacked two a-Si post layers for two wavelengths;
+Avayu et al. (Nat. Commun. 2017) stacked three metal layers for red, green and blue, one layer each;
+Arbabi et al. (Optica 2016) used two sizes per site in one a-Si layer for two wavelengths; single
+layers have corrected three (Aieta et al., Science 2015; Khorasaninejad et al., Nano Lett. 2015;
+Baek et al., Photon. Res. 2022, interleaved). Two stacked dielectric layers with both radii chosen
+together for three wavelengths did not turn up in a few searches, which is not a full review.
+
+**Open:** the stack at oblique incidence (off-axis fields; a library over angles takes hours), a
+measured a-Si index, and a lens traced in Optiland at three wavelengths.
 
 ## Limits and next steps
 
 - **Supercells** are built of round posts only, so a library of other atoms uses the zone
   average, with or without the sampling factor.
-- **Two targets in a lens.** The choice and its design orders exist, but the Optiland surface
-  still takes one target: a phase that depends on wavelength, a minimum feature size, and taller
-  atoms at oblique incidence come next.
+- **Several targets in a lens.** The choice and its design orders exist for any number of
+  targets, but the Optiland surface still takes one: a phase that depends on wavelength, a minimum
+  feature size in the choice itself, and the stack at oblique incidence come next.
 - **Interpolating fin angles in a turning frame** (above).
 - **Light outside the design order** is dropped rather than traced, and coupling between
   neighboring zones is ignored. A full-wave check of a finished lens against the ray trace remains
