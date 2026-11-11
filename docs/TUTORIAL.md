@@ -266,6 +266,40 @@ width goes at each site, is chosen once, from each post's response at normal inc
 design wavelength. Neither is chosen per field. There is nothing to choose per field: every field
 passes through the same posts.
 
+### Why one post radius per site serves every field
+
+The radius at a site is picked in two steps, and the fields enter only the first:
+
+1. **The lens designer picks one phase profile φ(x, y) for all fields at once.** This is ordinary
+   lens design. A glass lens has one surface shape, yet it must image every field; the designer
+   optimizes that shape (its curvature and aspheric terms) in a ray tracer so that all fields
+   together image as well as possible. A metalens is the same, with the phase profile in place of
+   the shape: its coefficients are optimized over all fields, treating the metasurface as a
+   diffractive surface. The result is one target phase at each point of the lens, already the
+   best compromise between the fields. Nothing about the posts is needed for this step.
+2. **The radius realizes that one phase.** At each site, the choice takes the post whose delay
+   equals φ there (at normal incidence and the design wavelength). Since φ at a site is a single
+   number, so is the radius.
+
+So the question "which radius serves every field?" is answered by the phase profile, not by the
+radius: the radius only has to deliver the profile's phase, and the profile was already designed
+for all fields. The hyperbolic profile of section 1, for example, is perfect on axis only; off axis
+it gives coma. A wide-field metalens uses a different profile, or two metasurfaces (a doublet),
+chosen by optimizing over the fields exactly as for glass.
+
+**Which fields use which part of the lens** depends on where the aperture stop is:
+- **Stop at the metasurface:** every field passes through every part of the lens, so each site
+  serves all fields and its phase is a compromise between them.
+- **Stop away from the metasurface** (in front of it, as in published wide-angle metalens
+  doublets): each field lights a different patch of the lens, and a site serves only a narrow range
+  of fields. Its phase, and so its radius, can then be tailored to those fields, as an asphere near
+  an image plane corrects each field separately.
+
+**What step 2 neglects.** Light from an off-axis field arrives at the site tilted, and the post's
+delay for tilted light differs a little from its delay at normal incidence. So the delivered phase
+is not exactly φ for that field, and less light may follow the bend. That is the subject of the
+rest of this section.
+
 **What changes with field.** Tilted light passes through a post differently. Its delay and
 transmission change somewhat with the angle of incidence θ and with the direction of the tilt φ,
 and s- and p-polarized light start to differ. So at an off-axis field the same posts give a
