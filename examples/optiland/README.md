@@ -13,6 +13,8 @@ gives the model.
 | `fin_metalens.py` | The same lens with turned fins: a geometric phase. |
 | `three_color_metalens.py` | A lens of stacked a-Si posts corrected at 750, 850 and 960 nm together. |
 | `feature_limit.py` | What a limit on the smallest feature costs the example posts and the stacked a-Si posts. |
+| `lens_plots.py` | Optiland's 2D layout, spot diagrams and FFT MTF of the example lenses, as PNG files. |
+| `wave_focus.py` | The actual focus on axis by wave optics, from the chosen atoms' fields: PSF, MTF, Strehl, focusing efficiency. |
 | `check_port.py` | The port against `metasurface.hpp`, value by value, through `engine/tools/msquery`. |
 | `check_optiland.py` | The surface against Optiland's own phase surface and against the RCWA engine solved at each ray's angles. |
 
@@ -24,6 +26,8 @@ python metalens.py
 python fin_metalens.py
 python three_color_metalens.py
 python feature_limit.py
+python lens_plots.py [output folder]
+python wave_focus.py [output folder]
 python check_port.py [msquery] [more libraries .csv ...]
 python check_optiland.py
 ```
