@@ -253,4 +253,5 @@ shows too. The posts chosen for three wavelengths lose more besides: at 6 degree
 0.74 of the ideal lens's focused power against 0.54 to 0.79 on axis, since many of the pairs they
 use sit near resonances that move with the angle. The posts chosen at 850 nm alone hardly change.
 Interpolating between the 1 degree steps differs from direct solves at 2.07 and 4.13 degrees by
-0.011 and 0.029 rms in t (up to 0.24 for a few pairs near resonances).
+0.011 and 0.029 rms in t (up to 0.24 for a few pairs near resonances); with the library solved at
+those angles instead, every number above is the same to 0.003.

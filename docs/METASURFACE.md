@@ -468,7 +468,8 @@ rows at theta 0. Azimuth 0 only, which by the C4v symmetry also covers incidence
 The stack is far more sensitive to the angle than the TiO2 posts: at 4 degrees in the glass its
 t differs from normal incidence by 0.17 to 0.31 rms over the radii, and up to 0.86. Between the
 1 degree steps, interpolation differs from direct solves by 0.011 rms at 2.07 degrees and 0.029 at
-4.13 (the 3 and 6 degree fields in air), up to 0.24 near resonances.
+4.13 (the 3 and 6 degree fields in air), up to 0.24 near resonances; the lens's focusing
+efficiency and Strehl from a library solved at those angles agree to 0.003.
 `examples/optiland/wave_offaxis.py` uses it to take the three-color lens off axis.
 
 **Under a fabrication limit** ([The smallest feature](#the-smallest-feature)). The library's radii
