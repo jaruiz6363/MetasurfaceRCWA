@@ -470,6 +470,23 @@ t differs from normal incidence by 0.17 to 0.31 rms over the radii, and up to 0.
 1 degree steps, interpolation differs from direct solves by 0.011 rms at 2.07 degrees and 0.029 at
 4.13 (the 3 and 6 degree fields in air), up to 0.24 near resonances; the lens's focusing
 efficiency and Strehl from a library solved at those angles agree to 0.003.
+
+**A choice for the angles too** (`ms_library.choose_targets_angles`): the cost summed over angles
+of incidence and over s and p, each angle with its own common phase (the lens does not see a
+phase shared by all its atoms; taken from the previous round's design order, two rounds). With
+theta 0 alone it gives choose_targets's choice bin for bin. For the three-color lens, focusing
+efficiency by wave optics (examples/optiland/wave_offaxis.py), 0 / 3 / 6 degree fields:
+
+| Chosen at | 750 nm | 850 nm | 960 nm | Sum of the nine |
+|---|---|---|---|---|
+| 0 degrees (the lens) | 0.434 / 0.293 / 0.138 | 0.535 / 0.353 / 0.179 | 0.636 / 0.497 / 0.288 | 3.353 |
+| 0, 2, 4 degrees in the glass | 0.426 / 0.293 / 0.144 | 0.560 / 0.388 / 0.210 | 0.620 / 0.487 / 0.282 | 3.410 |
+| 0 and 4 degrees | 0.428 / 0.295 / 0.146 | 0.550 / 0.375 / 0.210 | 0.627 / 0.492 / 0.287 | 3.410 |
+
+A small gain, 2% in all, almost all at 850 nm (+0.03 at 6 degrees); 960 nm gives up about 0.01.
+The pairs that serve three wavelengths are near resonances whichever way they are chosen, and the
+library has few that are also steady with the angle, so the loss off axis is mostly the stack's,
+not the choice's. The example lens keeps the choice at normal incidence.
 `examples/optiland/wave_offaxis.py` uses it to take the three-color lens off axis.
 
 **Under a fabrication limit** ([The smallest feature](#the-smallest-feature)). The library's radii

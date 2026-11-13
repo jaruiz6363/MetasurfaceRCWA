@@ -546,6 +546,68 @@ def choose_targets(L: Library, targets, bins: int, min_feature: float = 0.0) -> 
     return qs[best.reshape((bins,) * K)]
 
 
+def _unpolarized(L: Library, qs: np.ndarray, w_nm: float, theta: float, phi: float = 0.0):
+    """The atoms' t_ss and t_pp at this incidence, scaled so the squares are powers: [2, atoms]."""
+    ni, ne = media(L, w_nm)
+    j, ok = jones(L, w_nm, qs, theta, phi)
+    if not ok.all():
+        raise ValueError(f"{w_nm:g} nm or {theta:g} degrees is not in the library")
+    return np.stack([j[:, 0], j[:, 3]]) * np.sqrt(ne / ni)
+
+
+def angle_phases(L: Library, choice: np.ndarray, waves_nm, angles) -> np.ndarray:
+    """The common phase factor of the choice's design order at each target and angle, [targets,
+    angles]: the phase of the average over every combination of target phases of t e^{-i psi}, t
+    the atoms' t_ss and t_pp at that angle. A lens does not see a phase common to all its atoms."""
+    K, bins = len(waves_nm), choice.shape[0]
+    flat = choice.reshape(-1, choice.shape[-1])
+    psi = 2 * np.pi * (np.arange(bins) + 0.5) / bins
+    grids = np.meshgrid(*([psi] * K), indexing="ij")
+    out = np.ones((K, len(angles)), complex)
+    for k, w in enumerate(waves_nm):
+        undo = np.exp(-1j * grids[k].ravel())
+        for i, (theta, _) in enumerate(angles):
+            c = np.sum(_unpolarized(L, flat, w, theta) * undo)
+            out[k, i] = c / abs(c)
+    return out
+
+
+def choose_targets_angles(L: Library, waves_nm, bins: int, angles, min_feature: float = 0.0,
+                          rounds: int = 2) -> np.ndarray:
+    """THE CHOICE FOR SEVERAL WAVELENGTHS AND ANGLES, for unpolarized light and atoms that do not
+    mix polarizations (round posts and stacks at phi 0): for each combination of target phases, the
+    atom minimizing sum over targets k, angles a (theta_deg, weight) and s, p of
+    weight |t_{k,a} - c_{k,a} e^{i psi_k}|^2 / 2, with c_{k,a} the choice's own common phase at that
+    angle (angle_phases; 1 in the first round, from the previous choice after). Angles 0 with
+    weight 1 alone is choose_targets for y>y. Returns [bins, ..., bins, parameters]."""
+    if L.supercell or not L.params:
+        raise ValueError("no choice of atoms from a supercell library")
+    K = len(waves_nm)
+    qs = _searched(L, min_feature)
+    t = [[_unpolarized(L, qs, w, theta) for theta, _ in angles] for w in waves_nm]   # [k][a] -> [2, atoms]
+    weights = np.array([wt for _, wt in angles], float) / sum(wt for _, wt in angles)
+    S = [sum(wt * 0.5 * np.sum(np.abs(t[k][i]) ** 2, axis=0) for i, wt in enumerate(weights)) for k in range(K)]
+    e = np.exp(2j * np.pi * (np.arange(bins) + 0.5) / bins)
+    c = np.ones((K, len(angles)), complex)
+    choice = None
+    for _ in range(rounds):
+        # sum_a,pol w/2 |t - c e|^2 = S - 2 Re(B conj(e)) + const, B = sum_a,pol w/2 t conj(c).
+        B = [sum(wt * 0.5 * np.sum(t[k][i], axis=0) * np.conj(c[k, i]) for i, wt in enumerate(weights))
+             for k in range(K)]
+        best = np.empty((bins ** (K - 1), bins), int)
+        for o in range(bins ** (K - 1)):
+            digits = np.unravel_index(o, (bins,) * (K - 1)) if K > 1 else ()
+            head = np.zeros(qs.shape[0])
+            for k in range(K - 1):
+                head = head + S[k] - 2 * (B[k] * np.conj(e[digits[k]])).real
+            for start in range(0, bins, 16):
+                cost = S[K - 1][None, :] - 2 * (B[K - 1][None, :] * np.conj(e[start:start + 16, None])).real
+                best[o, start:start + 16] = np.argmin(head[None, :] + cost, axis=1)
+        choice = qs[best.reshape((bins,) * K)]
+        c = angle_phases(L, choice, waves_nm, angles)
+    return choice
+
+
 def atom_for_targets(choice: np.ndarray, psis) -> np.ndarray:
     """The atom chosen for the target phases psis (radians), one per target."""
     bins = choice.shape[0]
