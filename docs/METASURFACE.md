@@ -462,6 +462,15 @@ chosen pair solved directly they are 0.571 / 0.684 / 0.789, since the errors sca
 largely average out over a zone. A finer library, or a choice restricted to the stored radii, would
 remove them.
 
+**At oblique incidence** (`examples/libraries/asi_stack_nir_angles.csv`, 86,436 more solves, 2 hours
+on 16 threads): the same command with `thetas=1:6:1 phis=0`, one run per theta, merged with the
+rows at theta 0. Azimuth 0 only, which by the C4v symmetry also covers incidence in the y-z plane.
+The stack is far more sensitive to the angle than the TiO2 posts: at 4 degrees in the glass its
+t differs from normal incidence by 0.17 to 0.31 rms over the radii, and up to 0.86. Between the
+1 degree steps, interpolation differs from direct solves by 0.011 rms at 2.07 degrees and 0.029 at
+4.13 (the 3 and 6 degree fields in air), up to 0.24 near resonances.
+`examples/optiland/wave_offaxis.py` uses it to take the three-color lens off axis.
+
 **Under a fabrication limit** ([The smallest feature](#the-smallest-feature)). The library's radii
 already keep every feature at 80 nm or more. Raising the limit costs the stack little:
 

@@ -15,7 +15,7 @@ gives the model.
 | `feature_limit.py` | What a limit on the smallest feature costs the example posts and the stacked a-Si posts. |
 | `lens_plots.py` | Optiland's 2D layout, spot diagrams and FFT MTF of the example lenses, as PNG files. |
 | `wave_focus.py` | The actual focus on axis by wave optics, from the chosen atoms' fields: PSF, MTF, Strehl, focusing efficiency. |
-| `wave_offaxis.py` | The same off axis (0, 3, 6 degrees), site by site on the lattice in 2D, for the posts and fins. |
+| `wave_offaxis.py` | The same off axis (0, 3, 6 degrees), site by site on the lattice in 2D, for the posts, the fins and the stacked a-Si posts. |
 | `check_port.py` | The port against `metasurface.hpp`, value by value, through `engine/tools/msquery`. |
 | `check_optiland.py` | The surface against Optiland's own phase surface and against the RCWA engine solved at each ray's angles. |
 
@@ -29,7 +29,7 @@ python three_color_metalens.py
 python feature_limit.py
 python lens_plots.py [output folder]
 python wave_focus.py [output folder]
-python wave_offaxis.py [output folder]
+python wave_offaxis.py [output folder] [lens ...]
 python check_port.py [msquery] [more libraries .csv ...]
 python check_optiland.py
 ```
@@ -202,7 +202,8 @@ a-Si library (`examples/libraries/asi_stack_nir.csv`). Each site has two posts, 
 chosen together for all three wavelengths. The lens is on the back of a 0.5 mm fused silica plate
 under a 5 µm oxide cladding; its focal length is 2 mm in air and its aperture 1 mm, so NA 0.24. For
 comparison it also traces the same posts chosen at 850 nm alone. The library is at normal
-incidence only, so only the axis is traced. The choice for three targets takes about two minutes.
+incidence only, so only the axis is traced (`wave_offaxis.py` takes the lens off axis, from the
+same posts at 0 to 6 degrees, below). The choice for three targets takes about two minutes.
 It prints:
 
 ```
@@ -232,3 +233,24 @@ less 0.015 for the sampling loss of the narrow zones at the edge (3.1 µm, 7.8 p
 The lens's own combinations of phases, sampled along a radius, give 0.57 / 0.69 / 0.79 before
 that loss, within 0.02 of the average. Away from its own wavelength, the lens chosen at 850 nm
 does poorly at 750 nm (0.075), where its posts are near resonances.
+
+**Off axis, by wave optics.** `wave_offaxis.py` propagates the field the posts leave, site by site,
+from `examples/libraries/asi_stack_nir_angles.csv`: the same atoms solved at 0 to 6 degrees of
+incidence in the glass, every 1 degree, in the x-z plane (by the posts' symmetry also y-z; a field
+in another direction would need other azimuths). The 3 and 6 degree fields reach the posts at 2.07
+and 4.13 degrees. Focusing efficiency (the power in 3 FWHM over the power reaching the
+metasurface), unpolarized, against the design phase itself, lossless ("ideal"):
+
+| | 750 nm | 850 nm | 960 nm |
+|---|---|---|---|
+| ideal, 0 / 3 / 6 deg | 0.80 / 0.55 / 0.30 | 0.80 / 0.60 / 0.35 | 0.81 / 0.64 / 0.39 |
+| three-color | 0.43 / 0.29 / 0.14 | 0.54 / 0.35 / 0.18 | 0.64 / 0.50 / 0.29 |
+| share of ideal | 0.54 / 0.53 / 0.45 | 0.67 / 0.59 / 0.52 | 0.79 / 0.78 / 0.74 |
+| 850-only, at 850 nm | | 0.78 / 0.59 / 0.33 (0.98 / 0.98 / 0.96 of ideal) | |
+
+The fall from 0 to 6 degrees in the ideal row is the design phase's coma, which the ray trace
+shows too. The posts chosen for three wavelengths lose more besides: at 6 degrees they keep 0.45 to
+0.74 of the ideal lens's focused power against 0.54 to 0.79 on axis, since many of the pairs they
+use sit near resonances that move with the angle. The posts chosen at 850 nm alone hardly change.
+Interpolating between the 1 degree steps differs from direct solves at 2.07 and 4.13 degrees by
+0.011 and 0.029 rms in t (up to 0.24 for a few pairs near resonances).
