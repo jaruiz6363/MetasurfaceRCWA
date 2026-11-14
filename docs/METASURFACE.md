@@ -487,6 +487,29 @@ A small gain, 2% in all, almost all at 850 nm (+0.03 at 6 degrees); 960 nm gives
 The pairs that serve three wavelengths are near resonances whichever way they are chosen, and the
 library has few that are also steady with the angle, so the loss off axis is mostly the stack's,
 not the choice's. The example lens keeps the choice at normal incidence.
+
+**Several posts of two heights in one cell** (`atom=quad`, `atom=pair`): a-Si posts in oxide, a
+450 nm cell (the largest that keeps one transmitted order at 750 nm out to 4 degrees in the
+glass), gaps of at least 80 nm, scored like the stack above but choosing only among the solved
+atoms (no interpolation; the stack scored so: 0.550 / 0.682 / 0.780, mean 0.670):
+
+| Atom, heights | Atoms | 750 / 850 / 960 nm | Mean |
+|---|---|---|---|
+| quad, 4 posts at the quarter points, 400 / 900 nm | 256 | 0.365 / 0.153 / 0.047 | 0.188 |
+| quad, 700 / 1400 nm | 256 | 0.359 / 0.317 / 0.156 | 0.277 |
+| pair, corner and center, 400 / 1200 nm | 583 | 0.485 / 0.524 / 0.553 | 0.521 |
+| pair, 500 / 1100 nm | 583 | 0.501 / 0.456 / 0.564 | 0.507 |
+| pair, 500 / 1500 nm | 583 | 0.502 / 0.568 / 0.659 | 0.576 |
+| pair, 600 / 1300 nm | 583 | 0.522 / 0.546 / 0.700 | 0.589 |
+| pair, 700 / 1400 nm | 583 | 0.493 / 0.594 / 0.767 | 0.618 |
+| pair, 800 / 1600 nm | 583 | 0.458 / 0.621 / 0.701 | 0.593 |
+
+The quad's posts are 225 nm apart, so none is over 72.5 nm across in radius and a-Si fills at
+most a third of the cell: at 960 nm every quad lies within about 150 degrees of phase (the best
+for that wavelength alone is 0.63). The pair's posts are 318 nm apart and reach 185 nm, and it
+keeps C4v, but it does not reach the stack, whose two posts each have a 400 nm cell to
+themselves. The pairs were solved with 7 orders (600 / 1300 nm with 9: 0.523 / 0.545 / 0.700);
+the quads with 9.
 `examples/optiland/wave_offaxis.py` uses it to take the three-color lens off axis.
 
 **Under a fabrication limit** ([The smallest feature](#the-smallest-feature)). The library's radii

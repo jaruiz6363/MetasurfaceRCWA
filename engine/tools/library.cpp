@@ -13,6 +13,7 @@
 //     a stack: radius1= and radius2= the posts of the first layer (on the substrate) and of the
 //       second, height= and height2= their heights, spacer= the top medium between them
 //     a quad: radius1= .. radius4= its four posts, height= the short ones (1, 3), height2= the tall
+//     a pair: radius1= the short post (corner), radius2= the tall one (center), height=, height2=
 //     lattice=square | hexagonal   from=substrate | top   rule=normal-vector | laurent
 //     wavelengths=633[,532,...]   orders=8 (harmonics -8..8 by -8..8)   threads=0 (all)
 //     thetas=0:30:5 phis=0,15,30,45   angles in degrees: the angle mode, below   out=library.csv
@@ -136,9 +137,9 @@ int main(int argc, char** argv) {
         for (const std::string& p : kind.parameters) s.params.push_back(parse_list(arg[p]));
         s.period = std::stod(arg["period"]);
         s.height = std::stod(arg["height"]);
-        if (atom == "quad") {
+        if (atom == "quad" || atom == "pair") {
             if (arg["height2"].empty() || !arg["spacer"].empty())
-                throw std::invalid_argument("a quad needs height2= (its tall posts) and takes no spacer=");
+                throw std::invalid_argument("a " + atom + " needs height2= (its tall posts) and takes no spacer=");
             s.height2 = std::stod(arg["height2"]);
         } else {
             if ((atom == "stack") == arg["height2"].empty() || (atom == "stack") == arg["spacer"].empty())
