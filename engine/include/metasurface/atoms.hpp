@@ -20,6 +20,15 @@
 //                                  spacer `spacer` thick of the top medium, then a layer `height2`
 //                                  thick of posts of radius2, all in the top medium (a cladding);
 //                                  the posts of both layers on the same lattice sites
+//   quad     radius1 .. radius4    four round posts in each cell, at its quarter points (P/4, P/4),
+//                                  (3P/4, P/4), (3P/4, 3P/4), (P/4, 3P/4), counterclockwise; 1 and
+//                                  3 (one diagonal) `height` tall, 2 and 4 (the other) `height2`,
+//                                  taller, all in the top medium (a cladding), of one material.
+//                                  Solved as two layers: all four posts, then the tall ones alone.
+//                                  The posts are P/2 apart, so each radius must be under P/4.
+//                                  Every post is on a mirror line of the lattice (x and y = P/4
+//                                  and 3P/4): C2v, no mixing of x and y at normal incidence, but
+//                                  x and y polarizations see different posts
 //
 // A size of 0 is no atom: bare substrate (for a hole, an unbroken film). An atom must not reach
 // its neighbors: in a square lattice its extent along x and y is under the period, in a
@@ -58,6 +67,7 @@ inline const std::vector<AtomKind>& atom_kinds() {
         {"post", {"radius"}},           {"hole", {"radius"}},          {"ring", {"radius", "ratio"}},
         {"square", {"width"}},          {"cross", {"length", "width"}}, {"fin", {"length", "width", "angle"}},
         {"ellipse", {"rx", "ry", "angle"}}, {"stack", {"radius1", "radius2"}},
+        {"quad", {"radius1", "radius2", "radius3", "radius4"}},
     };
     return kinds;
 }
@@ -96,7 +106,7 @@ inline std::vector<rcwa::Shape> atom_shapes(const std::string& atom, const std::
     for (size_t i = 0; i < q.size(); ++i)
         if (q[i] < 0 && k.parameters[i] != "angle") throw std::invalid_argument("a negative size: " + detail::values(k, q));
     std::vector<rcwa::Shape> s;
-    if (atom == "stack") throw std::invalid_argument("a stack is two layers (atom_layers)");
+    if (atom == "stack" || atom == "quad") throw std::invalid_argument("a " + atom + " is two layers (atom_layers)");
     if (atom == "post" || atom == "hole") {
         if (q[0] > 0) s.push_back(rcwa::Shape::circle(cx, cy, q[0], atom == "hole" ? eps_top : eps_atom));
     } else if (atom == "ring") {
@@ -191,6 +201,9 @@ inline rcwa::Options lattice_options(int orders, bool hexagonal, bool laurent) {
 inline Symmetry atom_symmetry(const std::string& atom, const std::vector<std::vector<double>>& grids, bool hexagonal) {
     if (atom == "post" || atom == "hole" || atom == "ring" || atom == "stack") return hexagonal ? Symmetry{6, true} : Symmetry{4, true};
     if (atom == "square" || atom == "cross") return hexagonal ? Symmetry{2, true} : Symmetry{4, true};
+    // A quad's posts lie on the lines x = P/4, 3P/4 and y = P/4, 3P/4, and with the period P/2
+    // apart each of those lines is a mirror of the whole lattice whatever the radii: C2v.
+    if (atom == "quad") return Symmetry{2, true};
     if (atom == "fin" || atom == "ellipse") {
         for (double a : grids.at(2))
             if (std::abs(a / 90 - std::round(a / 90)) > 1e-12) return Symmetry{2, false};
@@ -244,6 +257,24 @@ inline std::vector<std::vector<double>> combinations(const std::vector<std::vect
 // The layers of one atom from the substrate up: its patterned layer, or for a stack the first
 // layer of posts, the spacer and the second layer.
 inline std::vector<rcwa::Layer> atom_layers(const LibrarySpec& s, const std::vector<double>& q, rcwa::cd eps_atom, rcwa::cd eps_top) {
+    if (s.atom == "quad") {
+        if (q.size() != 4) throw std::invalid_argument("quad takes 4 parameters");
+        if (s.hexagonal) throw std::invalid_argument("a quad is for a square lattice");
+        if (!(s.height > 0 && s.height2 > s.height)) throw std::invalid_argument("a quad needs height2 > height > 0");
+        // At (0, 0), (P/2, 0), (P/2, P/2), (0, P/2): the lattice of the header's quarter points,
+        // moved by (-P/4, -P/4) so the mirrors pass through the cell's origin, where the solver
+        // finds them and splits the fields by parity (several times faster).
+        const double h = s.period / 2;
+        const double at[4][2] = {{0, 0}, {h, 0}, {h, h}, {0, h}};
+        rcwa::Layer low{s.height, eps_top, {}, {}}, high{s.height2 - s.height, eps_top, {}, {}};
+        for (int i = 0; i < 4; ++i) {
+            if (q[i] < 0 || q[i] >= s.period / 4) throw std::invalid_argument("a quad's radii must be from 0 to under period / 4");
+            if (q[i] == 0) continue;
+            low.shapes.push_back(rcwa::Shape::circle(at[i][0], at[i][1], q[i], eps_atom));
+            if (i % 2 == 1) high.shapes.push_back(rcwa::Shape::circle(at[i][0], at[i][1], q[i], eps_atom));
+        }
+        return {low, high};
+    }
     if (s.atom != "stack") return {atom_layer(s.atom, q, s.height, s.period, s.hexagonal, eps_atom, eps_top)};
     if (q.size() != 2) throw std::invalid_argument("stack takes 2 parameters");
     if (!(s.height > 0 && s.height2 > 0 && s.spacer >= 0)) throw std::invalid_argument("a stack needs height, height2 and spacer");
@@ -316,8 +347,9 @@ inline void write_library(const LibrarySpec& s, const std::vector<LibraryRow>& r
     f << "# metasurface library, angle mode (engine/tools/library.cpp)\n"
       << "# atom=" << s.atom << "\n# symmetry=" << symmetry_name(atom_symmetry(s.atom, s.params, s.hexagonal))
       << "\n# lattice=" << (s.hexagonal ? "hexagonal" : "square") << "\n# period=" << s.period
-      << "\n# height=" << (s.atom == "stack" ? s.height + s.spacer + s.height2 : s.height)
+      << "\n# height=" << (s.atom == "stack" ? s.height + s.spacer + s.height2 : s.atom == "quad" ? s.height2 : s.height)
       << (s.atom == "stack" ? "\n# layers=" + detail::number(s.height) + "," + detail::number(s.spacer) + "," + detail::number(s.height2) : "")
+      << (s.atom == "quad" ? "\n# heights=" + detail::number(s.height) + "," + detail::number(s.height2) : "")
       << "\n# incident=" << indices(s.from_substrate ? s.n_substrate : s.n_top)
       << "\n# exit=" << indices(s.from_substrate ? s.n_top : s.n_substrate) << "\n# " << (s.atom == "post" ? "post" : "material")
       << "=" << indices(s.n_atom) << "\n# surround=" << indices(s.n_top)
