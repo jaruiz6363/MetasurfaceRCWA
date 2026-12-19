@@ -12,6 +12,7 @@ gives the model.
 | `metalens.py` | An example lens, with what the metasurface does to it. |
 | `fin_metalens.py` | The same lens with turned fins: a geometric phase. |
 | `high_na_metalens.py` | The same posts in a fast lens, NA 0.64, traced phase only, by the sampled zone average and by supercells: what each sees across the pupil, on axis and off. |
+| `metalens_doublet.py` | A doublet corrected over ±20°: a corrector at the stop and a focusing metasurface, against a single metalens; spots and what the posts pass across the pupil. |
 | `three_color_metalens.py` | A lens of stacked a-Si posts corrected at 750, 850 and 960 nm together. |
 | `feature_limit.py` | What a limit on the smallest feature costs the example posts and the stacked a-Si posts. |
 | `lens_plots.py` | Optiland's 2D layout, spot diagrams and FFT MTF of the example lenses, as PNG files. |
@@ -27,6 +28,7 @@ also need the engine built (see the repository's README): `msquery`, `library` a
 python metalens.py
 python fin_metalens.py
 python high_na_metalens.py [output folder]
+python metalens_doublet.py [output folder] [--design]
 python three_color_metalens.py
 python feature_limit.py
 python lens_plots.py [output folder]
@@ -207,6 +209,77 @@ small kinks in the curves. A single metalens this fast has coma of hundreds of m
 fields, so the example prints no spots; what it shows is how much of the pupil sends light to the
 image, and from which side. The light the zones do not send to the focus is lost from the trace, as
 everywhere here.
+
+## The doublet
+
+`metalens_doublet.py` corrects the coma of a single metalens with a second metasurface, after
+Arbabi et al. (Nat. Commun. 7, 13682, 2016): a corrector at the aperture stop and a focusing
+metasurface behind it. Both are the TiO₂ posts at 633 nm, each on the back of its own 0.5 mm fused
+silica plate, as the library has them (light from the glass into air; Arbabi's are on the two faces
+of one substrate). Focal length 1 mm, aperture 0.6 mm (f/1.7, NA 0.29), fields to 20°. The two
+phases and the two spacings were fitted phase only, to the smallest spots at five fields with the
+focal length held; `--design` fits them again (about two minutes; to 0.01 µm and 0.003 of the
+numbers below). It prints, at 633 nm, unpolarized:
+
+```
+f 1.0 mm, aperture 0.6 mm (NA 0.29), plates 0.5 mm, gap 0.634 mm, back focus 1.084 mm; 633 nm, unpolarized
+
+RMS spot radius (um); the Airy radius is 1.34 um
+field   singlet   doublet   sampled  supercell
+    0      0.00      0.07      0.07      0.07
+    5      3.89      0.07      0.07      0.07
+   10     10.85      0.11      0.11      0.11
+   15     22.62      0.12      0.12      0.12
+   20     40.87      0.14      0.14      0.14
+
+The share reaching the image through both metasurfaces: over the pupil, from its -y and +y
+halves, at the ends of its y diameter, and the share of the pupil that sends none
+field      model   pupil  -y half  +y half  -y edge  +y edge   dark
+    0    sampled   0.890    0.890    0.890    0.849    0.849  0.000
+    0  supercell   0.840    0.840    0.840    0.814    0.814  0.000
+    5    sampled   0.860    0.879    0.841    0.865    0.780  0.000
+    5  supercell   0.836    0.843    0.828    0.808    0.813  0.000
+   10    sampled   0.818    0.851    0.785    0.856    0.711  0.000
+   10  supercell   0.817    0.832    0.801    0.831    0.783  0.000
+   15    sampled   0.772    0.816    0.728    0.843    0.646  0.000
+   15  supercell   0.789    0.799    0.780    0.825    0.769  0.000
+   20    sampled   0.747    0.805    0.689    0.849    0.594  0.000
+   20  supercell   0.794    0.802    0.785    0.830    0.764  0.000
+
+The narrowest zone where the beam lands (posts; the supercells go down to 3)
+field  corrector  focuser
+    0       50.7      6.2
+    5       50.7      4.9
+   10       50.7      4.1
+   15       50.7      3.5
+   20       50.7      3.0
+```
+
+![The share reaching the image along the pupil's y diameter](../../docs/images/doublet_pupil.png)
+
+**The correction.** A single metalens of the same focal length and aperture, a perfect focus on
+axis, has an RMS spot of 3.9 µm at 5° and 41 µm at 20°, its coma. The doublet holds the spot under
+0.15 µm to 20°, a tenth of the Airy radius: diffraction-limited over the field. The stop sits on
+the corrector, so each field's beam lands on a different part of the focuser, which corrects it
+there. The spots weighted by the power the posts pass are the same: the posts change how bright
+the image is, not where its light lands.
+
+**What the posts pass.** The doublet's narrow zones are on the focuser, where the off-axis beams
+land far from the axis and are bent back toward the image: 3.0 posts wide at 20°. The sampled
+shortcut, with its sinc² loss for so few posts, predicts that this side of the pupil dims, to 0.59
+at the +y edge at 20°, and that the image dims with field, from 0.89 to 0.75. Solved whole, the
+zones pass 0.76 there, and the image holds from 0.84 to 0.79: nearly flat across the pupil and the
+field. Light reaches those narrow zones travelling away from the axis, against the way they bend
+it, the side on which a zone couples best (azimuth 180° in the
+[supercell tables](../../docs/METASURFACE.md#what-the-example-supercells-show)); the fast single
+lens of `high_na_metalens.py` feeds half of its pupil from the other side. So the shortcut
+misjudges the doublet's relative illumination by about 10% at the edge of the field, in the
+pessimistic direction.
+
+**Read with care.** At 20° the narrowest zone is at the supercells' narrowest, 3 posts, and the
+fit was made phase only: a fit with the posts' efficiency in the merit function, or a wider field,
+would need narrower zones than the library holds, a finer lattice or another library. The light
+the zones do not send to the image is lost from the trace, as everywhere here.
 
 ## The geometric-phase example
 

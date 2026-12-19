@@ -170,7 +170,9 @@ is slow, NA 0.24, so its zones are never narrower than 8.8 posts and these effec
 there. The fast lens of `high_na_metalens.py`, NA 0.64, shows them: on axis the sampled shortcut
 darkens the edge of the pupil (0.71 against the supercells' 0.80), and at a 20° field the edge
 where light leans toward the axis passes 0.24 against 0.84 at the other, an asymmetry the sampled
-trace, built from single posts, cannot show.
+trace, built from single posts, cannot show. A doublet corrected over ±20° (`metalens_doublet.py`) feeds its
+narrowest zones from the favorable side instead: there the shortcut predicts an image that dims
+from 0.89 to 0.75 over the field, where the zones solved whole hold it from 0.84 to 0.79.
 
 ## The library
 
