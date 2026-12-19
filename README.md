@@ -20,6 +20,9 @@ tracing built on it.
 New to metasurfaces or RCWA? [docs/TUTORIAL.md](docs/TUTORIAL.md) explains from the ground up how a
 solver for periodic structures can design a lens that is not periodic.
 
+For an overview of the work and what it shows, read the write-up
+[Metalenses in a ray trace: an open RCWA solver and what it shows](https://claude.ai/artifact/7obdpoRHNkHp9ZFVyzHQ7S).
+
 The solver is checked against closed forms, S4 (RCWA), MEEP (FDTD) and published results; see
 [docs/CHECKS.md](docs/CHECKS.md).
 
