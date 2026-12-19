@@ -11,6 +11,7 @@ gives the model.
 | `ms_optiland.py` | `MetasurfaceInteractionModel`, the surface, and `add_metasurface`, which puts one in a lens. |
 | `metalens.py` | An example lens, with what the metasurface does to it. |
 | `fin_metalens.py` | The same lens with turned fins: a geometric phase. |
+| `high_na_metalens.py` | The same posts in a fast lens, NA 0.64, traced phase only, by the sampled zone average and by supercells: what each sees across the pupil, on axis and off. |
 | `three_color_metalens.py` | A lens of stacked a-Si posts corrected at 750, 850 and 960 nm together. |
 | `feature_limit.py` | What a limit on the smallest feature costs the example posts and the stacked a-Si posts. |
 | `lens_plots.py` | Optiland's 2D layout, spot diagrams and FFT MTF of the example lenses, as PNG files. |
@@ -25,6 +26,7 @@ also need the engine built (see the repository's README): `msquery`, `library` a
 ```
 python metalens.py
 python fin_metalens.py
+python high_na_metalens.py [output folder]
 python three_color_metalens.py
 python feature_limit.py
 python lens_plots.py [output folder]
@@ -144,6 +146,67 @@ metalens's coma does, to 6.3 µm at 6°.
 
 **Polarization.** The last table is the share of the field at the focus that the lens has turned
 from x to y. It is under 10⁻⁴: these round posts hardly mix polarizations.
+
+## The high-NA example
+
+`high_na_metalens.py` uses the same TiO₂ posts in a fast lens: 1 mm across, focused at 0.6 mm in
+air, NA 0.64, on the back of the same 0.5 mm plate. At the edge of the pupil a zone is 3.3 posts
+wide, near the 3 of the narrowest supercell, so the effects the slow lens hides show here. The stop
+is the metasurface and rays are aimed iteratively, so the pupil is the lens at every field. Each ray
+is traced three ways: by Optiland's own phase surface, which bends it but passes all its power
+("phase only"); by the zone average of the posts with the sampling factor ("sampled", the usual
+shortcut); and by the zone solved whole ("supercell"). It prints, at 633 nm, unpolarized:
+
+```
+On axis: the share reaching the focus by pupil radius
+  rho  posts/zone  local NA  phase only     sampled   supercell
+  0.2        12.8      0.16       1.000       0.945       0.898
+  0.4         6.7      0.32       1.000       0.895       0.850
+  0.6         4.7      0.45       1.000       0.830       0.829
+  0.8         3.8      0.55       1.000       0.764       0.814
+  0.9         3.5      0.60       1.000       0.733       0.809
+  1.0         3.3      0.64       1.000       0.705       0.799
+
+By field (in air): the share reaching the focus over the pupil, from its -y and +y
+halves, at the ends of its y diameter, and the share of the pupil that sends none
+field       model   pupil  -y half  +y half  -y edge  +y edge   dark
+    0  phase only   1.000    1.000    1.000    1.000    1.000  0.000
+    0     sampled   0.807    0.806    0.807    0.713    0.713  0.000
+    0   supercell   0.829    0.828    0.828    0.803    0.803  0.000
+   10  phase only   1.000    1.000    1.000    1.000    1.000  0.000
+   10     sampled   0.780    0.779    0.780    0.689    0.689  0.000
+   10   supercell   0.811    0.772    0.848    0.688    0.834  0.000
+   20  phase only   1.000    1.000    1.000    1.000    1.000  0.000
+   20     sampled   0.773    0.772    0.773    0.683    0.683  0.000
+   20   supercell   0.740    0.633    0.846    0.239    0.839  0.000
+   30  phase only   0.879    0.756    1.000    0.000    1.000  0.121
+   30     sampled   0.696    0.607    0.782    0.000    0.692  0.121
+   30   supercell   0.629    0.411    0.844    0.000    0.833  0.121
+```
+
+![The share reaching the focus along the pupil's y diameter](../../docs/images/high_na_pupil.png)
+
+**On axis, the shortcut errs both ways.** Where the zones are wide, near the center, the sampled
+zone average promises more than the zones solved whole deliver (0.945 against 0.898); toward the
+edge, where they are 3–4 posts wide, it promises less (0.705 against 0.799). Over the pupil the two
+nearly cancel, 0.807 against 0.829, but they weight the pupil differently: the shortcut darkens the
+edge of the pupil, the supercells hardly do, and the edge is what sets the resolution of a fast lens.
+
+**Off axis, only the supercells see the lopsided pupil.** A single post answers the same whether
+light comes from one side or the other, so the sampled trace stays symmetric across the pupil at
+every field. A zone does not: it bends light one way, and light already leaning that way, here on
+the −y side, couples worse. At 20° the −y edge passes 0.24 and the +y edge 0.84; the −y half of
+the pupil sends 0.63, the +y half 0.85. At 30° the −y edge goes dark in every model, as the design
+order would leave beyond grazing (Optiland's phase surface drops those rays too, 12% of the
+pupil); the supercells add a further loss next to it, so that the −y half sends 0.41 against the
+sampled trace's 0.61. A phase-only trace shows none of this: it passes every ray that can exist.
+
+**Read with care.** The supercell library holds zones of 3, 4, 5, 6 and 8 posts and angles every 5°
+in the glass, with azimuths 0°, 90° and 180°; between them the trace interpolates, which makes the
+small kinks in the curves. A single metalens this fast has coma of hundreds of micrometers at these
+fields, so the example prints no spots; what it shows is how much of the pupil sends light to the
+image, and from which side. The light the zones do not send to the focus is lost from the trace, as
+everywhere here.
 
 ## The geometric-phase example
 
